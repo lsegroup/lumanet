@@ -96,6 +96,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Special string `json:"special"`
 	}
 	st := struct {
+		Prefs     map[string]string   `json:"prefs"`
 		DataDir   string              `json:"dataDir"`
 		Pending   int                 `json:"pending"`
 		Version   map[string]string   `json:"version"`
@@ -141,6 +142,10 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		n, _ := s.ws.Mail.PendingChanges(a.Name)
 		st.Pending += n
 	}
+	st.Prefs = cfg.Prefs
+	if st.Prefs == nil {
+		st.Prefs = map[string]string{}
+	}
 	themes, infos := s.loadThemes()
 	st.Themes, st.Theme = infos, activeTheme(cfg, themes)
 	writeJSON(w, 200, st)
@@ -165,6 +170,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	q.FolderName = r.URL.Query().Get("folder")
 	limit := intParam(r, "limit", 100, 500)
 	q.Limit, q.Offset = limit+1, intParam(r, "offset", 0, 1<<30)
+	q.Sort, q.Asc = r.URL.Query().Get("sort"), r.URL.Query().Get("dir") == "asc"
 
 	msgs, err := s.ws.Mail.Search(q)
 	if err != nil {
@@ -176,16 +182,18 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		msgs = msgs[:limit]
 	}
 	type item struct {
-		ID       int64  `json:"id"`
-		Account  string `json:"account"`
-		Folder   string `json:"folder"`
-		From     string `json:"from"`
-		FromAddr string `json:"fromAddr"`
-		Subject  string `json:"subject"`
-		Date     string `json:"date"`
-		Unread   bool   `json:"unread"`
-		Flagged  bool   `json:"flagged"`
-		Size     int64  `json:"size"`
+		ID        int64  `json:"id"`
+		Account   string `json:"account"`
+		Folder    string `json:"folder"`
+		From      string `json:"from"`
+		FromAddr  string `json:"fromAddr"`
+		Subject   string `json:"subject"`
+		Date      string `json:"date"`
+		Unread    bool   `json:"unread"`
+		Flagged   bool   `json:"flagged"`
+		Size      int64  `json:"size"`
+		To        string `json:"to"`
+		HasAttach bool   `json:"hasAttach"`
 	}
 	out := make([]item, 0, len(msgs))
 	for _, m := range msgs {
@@ -194,7 +202,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			from = m.FromAddr
 		}
 		out = append(out, item{m.ID, m.Account, m.Folder, from, m.FromAddr, m.Subject, m.Date.Format(time.RFC3339),
-			!strings.Contains(m.Flags, `\Seen`), strings.Contains(m.Flags, `\Flagged`), m.Size})
+			!strings.Contains(m.Flags, `\Seen`), strings.Contains(m.Flags, `\Flagged`), m.Size, firstAddresses(m.To, 2), m.HasAttach == 1})
 	}
 	writeJSON(w, 200, map[string]any{"messages": out, "more": more})
 }
@@ -613,4 +621,125 @@ func (s *Server) handleAddresses(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{"suggestions": out})
+}
+
+// firstAddresses returns the first n email addresses from the stored recipient
+// text (addresses and names, lowercase, space separated).
+func firstAddresses(to string, n int) string {
+	var out []string
+	for _, f := range strings.Fields(to) {
+		if strings.Contains(f, "@") {
+			out = append(out, f)
+			if len(out) == n {
+				break
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// prefKeys are the interface settings the browser may store.
+var prefKeys = map[string]bool{
+	"layout": true, "folderW": true, "listW": true, "listH": true, "view": true, "calMode": true,
+	"autoSyncMin": true, "markRead": true, "columns": true, "sort": true,
+}
+
+func (s *Server) handlePref(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil || !prefKeys[in.Key] || len(in.Value) > 8192 {
+		fail(w, 400, "bad request")
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	if cfg.Prefs == nil {
+		cfg.Prefs = map[string]string{}
+	}
+	cfg.Prefs[in.Key] = in.Value
+	if err := cfg.Save(); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleBulk applies one action to many messages: trash, archive, junk (spam
+// or not spam), read, unread, star, unstar.
+func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs          []int64 `json:"ids"`
+		Action       string  `json:"action"`
+		ConfirmPurge bool    `json:"confirmPurge"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil || len(in.IDs) == 0 || len(in.IDs) > 2000 {
+		fail(w, 400, "bad request")
+		return
+	}
+	move := map[string]bool{"trash": true, "archive": true, "junk": true}
+	flag := map[string]struct {
+		flag string
+		on   bool
+	}{"read": {`\Seen`, true}, "unread": {`\Seen`, false}, "star": {`\Flagged`, true}, "unstar": {`\Flagged`, false}}
+	if !move[in.Action] && flag[in.Action].flag == "" {
+		fail(w, 400, "unknown action")
+		return
+	}
+	seen := map[int64]bool{}
+	var ids []int64
+	for _, id := range in.IDs {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+
+	if in.Action == "trash" && !in.ConfirmPurge { // refuse before changing anything
+		purge := 0
+		for _, id := range ids {
+			if m, err := s.ws.Mail.Get(id); err == nil && s.ws.Mail.SpecialFolder(m.Account, "trash") == m.Folder {
+				purge++
+			}
+		}
+		if purge > 0 {
+			writeJSON(w, 409, map[string]any{"error": fmt.Sprintf("%d of these messages are already in the Trash; deleting them again removes them permanently.", purge), "needsConfirm": true, "purge": purge})
+			return
+		}
+	}
+
+	type failure struct {
+		ID    int64  `json:"id"`
+		Error string `json:"error"`
+	}
+	failed := []failure{}
+	accounts := map[string]bool{}
+	done := 0
+	for _, id := range ids {
+		m, err := s.ws.Mail.Get(id)
+		if err != nil {
+			failed = append(failed, failure{id, "no such message"})
+			continue
+		}
+		if move[in.Action] {
+			_, _, err = s.ws.Mail.QueueMove(id, in.Action, in.ConfirmPurge)
+		} else {
+			_, err = s.ws.Mail.SetFlag(id, flag[in.Action].flag, flag[in.Action].on)
+		}
+		if err != nil {
+			failed = append(failed, failure{id, err.Error()})
+			continue
+		}
+		accounts[m.Account] = true
+		done++
+	}
+	names := []string{}
+	for a := range accounts {
+		names = append(names, a)
+	}
+	writeJSON(w, 200, map[string]any{"done": done, "failed": failed, "accounts": names})
 }

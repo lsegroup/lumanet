@@ -229,8 +229,8 @@ func TestAPI(t *testing.T) {
 	var all, dom msgList
 	h.get("/api/messages?limit=500", &all)
 	h.get("/api/messages?q="+url.QueryEscape("domain:northwind.example"), &dom)
-	if len(all.Messages) != 16 {
-		t.Fatalf("all mail across both accounts: want 16, got %d", len(all.Messages))
+	if len(all.Messages) != 17 {
+		t.Fatalf("all mail across both accounts: want 17, got %d", len(all.Messages))
 	}
 	if len(dom.Messages) != 6 {
 		t.Fatalf("domain:northwind.example must match the domain and its subdomains across folders: got %d", len(dom.Messages))
@@ -360,7 +360,7 @@ func TestAPI(t *testing.T) {
 	}
 	var again msgList
 	h.get("/api/messages?limit=500", &again)
-	if len(again.Messages) != 16 {
+	if len(again.Messages) != 17 {
 		t.Fatalf("after reindex: %d messages", len(again.Messages))
 	}
 }
@@ -567,5 +567,168 @@ func TestAddressSuggestions(t *testing.T) {
 	}
 	if got := get("100%_"); len(got) != 0 {
 		t.Fatalf("LIKE wildcards must be escaped: %+v", got)
+	}
+}
+
+func TestMessageListSortAttachmentAndPreferences(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	type row struct {
+		ID        int64
+		Subject   string
+		HasAttach bool
+		To        string
+		Size      int64
+	}
+	type list struct{ Messages []row }
+	get := func(q string) []row {
+		var l list
+		if code := h.get("/api/messages?limit=500&"+q, &l); code != 200 {
+			t.Fatalf("%s: %d", q, code)
+		}
+		return l.Messages
+	}
+
+	all := get("")
+	withAttach := 0
+	for _, m := range all {
+		if m.HasAttach {
+			withAttach++
+			if !strings.Contains(m.Subject, "agenda") {
+				t.Fatalf("only the board agenda mail carries a file: %+v", m)
+			}
+		}
+		if m.To == "" && !strings.Contains(m.Subject, "Re:") {
+			t.Fatalf("recipient column data missing: %+v", m)
+		}
+	}
+	if withAttach != 1 {
+		t.Fatalf("attachment flag: %d messages", withAttach)
+	}
+	if first := get("sort=attach&dir=desc")[0]; !first.HasAttach {
+		t.Fatalf("attachments first: %+v", first)
+	}
+	subj := get("sort=subject&dir=asc")
+	for i := 1; i < len(subj); i++ {
+		if strings.ToLower(subj[i-1].Subject) > strings.ToLower(subj[i].Subject) {
+			t.Fatalf("not sorted by subject: %q before %q", subj[i-1].Subject, subj[i].Subject)
+		}
+	}
+	size := get("sort=size&dir=desc")
+	if size[0].Size < size[len(size)-1].Size {
+		t.Fatal("not sorted by size")
+	}
+	if got := get("sort=%3BDROP+TABLE+messages&dir=asc"); len(got) != len(all) {
+		t.Fatal("an unknown sort must fall back, not fail")
+	}
+
+	// preferences are stored on the server, not in the browser
+	if code := h.postJSON("/api/prefs", `{"key":"columns","value":"[{\"id\":\"from\"}]"}`, nil); code != 204 {
+		t.Fatalf("pref: %d", code)
+	}
+	var st struct{ Prefs map[string]string }
+	h.get("/api/state", &st)
+	if st.Prefs["columns"] != `[{"id":"from"}]` {
+		t.Fatalf("prefs in state: %v", st.Prefs)
+	}
+	if code := h.postJSON("/api/prefs", `{"key":"password","value":"x"}`, nil); code != 400 {
+		t.Fatalf("unknown key: %d", code)
+	}
+	if code := h.postJSON("/api/prefs", `{"key":"columns","value":"`+strings.Repeat("a", 9000)+`"}`, nil); code != 400 {
+		t.Fatalf("too large: %d", code)
+	}
+}
+
+func TestBulkActions(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	type row struct {
+		ID      int64
+		Unread  bool
+		Flagged bool
+		Folder  string
+	}
+	list := func(q string) []row {
+		var l struct{ Messages []row }
+		h.get("/api/messages?limit=500&"+q, &l)
+		return l.Messages
+	}
+	type result struct {
+		Done   int
+		Failed []struct {
+			ID    int64
+			Error string
+		}
+		Accounts []string
+	}
+	bulk := func(body string, out *result) int { return h.postJSON("/api/messages/bulk", body, out) }
+	ids := func(rows []row) string {
+		var s []string
+		for _, r := range rows {
+			s = append(s, itoa(int(r.ID)))
+		}
+		return strings.Join(s, ",")
+	}
+
+	inbox := list("account=store&folder=INBOX")
+	three := inbox[:3]
+	var res result
+	if code := bulk(`{"ids":[`+ids(three)+`],"action":"read"}`, &res); code != 200 || res.Done != 3 || len(res.Failed) != 0 || len(res.Accounts) != 1 {
+		t.Fatalf("read: %d %+v", code, res)
+	}
+	for _, r := range list("account=store&folder=INBOX")[:3] {
+		if r.Unread {
+			t.Fatal("all three must be read now")
+		}
+	}
+	if code := bulk(`{"ids":[`+ids(three)+`],"action":"star"}`, &res); code != 200 {
+		t.Fatal(code)
+	}
+	for _, r := range list("account=store&folder=INBOX")[:3] {
+		if !r.Flagged {
+			t.Fatal("starred")
+		}
+	}
+
+	// spam: into the Junk folder; a message already there goes back to the inbox
+	before := len(list(""))
+	if code := bulk(`{"ids":[`+itoa(int(three[0].ID))+`,`+itoa(int(three[1].ID))+`],"action":"junk"}`, &res); code != 200 || res.Done != 2 {
+		t.Fatalf("junk: %d %+v", code, res)
+	}
+	if len(list("")) != before-2 {
+		t.Fatal("spam disappears from the lists at once")
+	}
+	junkRow := list("q=prize")[0]
+	if code := bulk(`{"ids":[`+itoa(int(junkRow.ID))+`],"action":"junk"}`, &res); code != 200 || res.Done != 1 {
+		t.Fatalf("not spam: %d %+v", code, res)
+	}
+	ops, _ := h.srv.ws.Mail.PendingMoves("store", "Junk")
+	if len(ops) != 1 || ops[0].Kind != "notjunk" || ops[0].Dest != "INBOX" {
+		t.Fatalf("a message in Junk goes back to the INBOX: %+v", ops)
+	}
+
+	// permanent deletion needs confirmation for the whole batch, and changes nothing without it
+	trashRow := list("q=old+newsletter")[0]
+	var errBody map[string]any
+	rows := list("")
+	n := len(rows)
+	req := `{"ids":[` + itoa(int(trashRow.ID)) + `,` + itoa(int(rows[0].ID)) + `],"action":"trash"}`
+	if code := h.postJSON("/api/messages/bulk", req, &errBody); code != 409 || errBody["needsConfirm"] != true {
+		t.Fatalf("purge must ask first: %d %v", code, errBody)
+	}
+	if len(list("")) != n {
+		t.Fatal("a refused batch must not change anything")
+	}
+	if code := bulk(strings.Replace(req, `}`, `,"confirmPurge":true}`, 1), &res); code != 200 || res.Done != 2 {
+		t.Fatalf("confirmed: %d %+v", code, res)
+	}
+
+	if code := bulk(`{"ids":[999999],"action":"read"}`, &res); code != 200 || res.Done != 0 || len(res.Failed) != 1 {
+		t.Fatalf("unknown message is reported, not fatal: %d %+v", code, res)
+	}
+	for _, bad := range []string{`{"ids":[],"action":"read"}`, `{"ids":[1],"action":"explode"}`, `nope`} {
+		if code := bulk(bad, &res); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
 	}
 }

@@ -48,6 +48,7 @@ var messages = []msg{
 	{"Sent", "store@lumanet.info", "Sam Ortiz <sam@fabrikam-demo.example>", "Re: Lunch on Thursday?", "Thursday 12:30 works. See you there!", 2, `\Seen`, ""},
 	{"Archive/2026", "Northwind Billing <billing@mail.northwind.example>", "store@lumanet.info", "Invoice 2026-1102 paid", "We received your payment. Thank you.", 40, `\Seen`, ""},
 	{"Archive/2026", "Alex Morgan <alex@northwind.example>", "store@lumanet.info", "Kick-off notes", "Notes from the kick-off call are attached below.", 55, `\Seen`, ""},
+	{"Junk", "Prize Desk <win@prizes.example>", "store@lumanet.info", "You have won a prize!!!", "Click here to claim your reward now.", 12, "", ""},
 	{"Trash", "Dev Weekly <news@devweekly.example>", "store@lumanet.info", "Last week: old newsletter", "Nothing important here.", 20, `\Seen`, ""},
 	{"INBOX", "Priya Raman <priya@contoso-demo.example>", "admin@lumanet.info", "Backup report: all green", "Nightly backups completed. 14 of 14 jobs succeeded.", 0, "", ""},
 	{"INBOX", "Monitoring <alerts@monitor.example>", "admin@lumanet.info", "Disk usage 82% on atl-web-021", "Disk usage on atl-web-021 reached 82%. Threshold: 80%.", 1, "", ""},

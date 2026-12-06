@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"lse.group/lumanet/internal/mail/mbox"
+	"lse.group/lumanet/internal/mail/mimeutil"
 	"lse.group/lumanet/internal/mail/store"
 )
 
@@ -121,6 +122,10 @@ func parse(account string, raw []byte) (store.Message, *folderInfo, bool) {
 		Flags:     h.Get("X-Lumanet-Flags"),
 		Size:      int64(len(raw)),
 		Date:      time.Unix(0, 0),
+		HasAttach: 0,
+	}
+	if mimeutil.HasAttachment(raw) {
+		m.HasAttach = 1
 	}
 	if d, err := mail.ParseDate(h.Get("Date")); err == nil {
 		m.Date = d
@@ -153,4 +158,63 @@ func parse(account string, raw []byte) (store.Message, *folderInfo, bool) {
 	}
 	m.To = strings.Join(to, " ")
 	return m, &folderInfo{name: folder, uidValidity: uint32(uv), lastUID: uint32(uid)}, true
+}
+
+// BackfillAttachments works out the attachment status of messages that were
+// indexed before it was recorded, by reading the mbox files. It changes
+// nothing else, so read/star state and queued changes stay as they are.
+func BackfillAttachments(st *store.Store, account, emailDir string, logf func(string, ...any)) error {
+	pending, err := st.PendingAttachInfo(account)
+	if err != nil || pending == 0 {
+		return err
+	}
+	done := 0
+	err = filepath.WalkDir(emailDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".mbox") {
+			return nil
+		}
+		byFolder := map[string]map[uint32]bool{}
+		flush := func() error {
+			for folder, status := range byFolder {
+				if err := st.SetAttach(account, folder, status); err != nil {
+					return err
+				}
+				done += len(status)
+			}
+			byFolder = map[string]map[uint32]bool{}
+			return nil
+		}
+		n := 0
+		scanErr := mbox.Scan(path, func(_ mbox.Location, msg []byte) error {
+			parsed, err := mail.ReadMessage(bytes.NewReader(msg))
+			if err != nil {
+				return nil
+			}
+			uid, err := strconv.ParseUint(parsed.Header.Get("X-Lumanet-UID"), 10, 32)
+			folder, ferr := url.PathUnescape(parsed.Header.Get("X-Lumanet-Folder"))
+			if err != nil || ferr != nil || folder == "" {
+				return nil
+			}
+			if byFolder[folder] == nil {
+				byFolder[folder] = map[uint32]bool{}
+			}
+			byFolder[folder][uint32(uid)] = mimeutil.HasAttachment(msg)
+			if n++; n%500 == 0 {
+				return flush()
+			}
+			return nil
+		})
+		if scanErr != nil {
+			return scanErr
+		}
+		return flush()
+	})
+	if err != nil {
+		return err
+	}
+	logf("%s: attachment status filled in for %d message(s)", account, done)
+	return nil
 }

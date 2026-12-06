@@ -12,6 +12,7 @@ import (
 	"runtime"
 
 	"lse.group/lumanet/internal/app"
+	"lse.group/lumanet/internal/config"
 	"lse.group/lumanet/internal/demo"
 	"lse.group/lumanet/internal/ui"
 	"lse.group/lumanet/internal/version"
@@ -43,6 +44,9 @@ func cmdUI(args []string) error {
 		}
 	}
 
+	if cfg, err := config.Load(); err == nil && !*demoMode {
+		go ws.BackfillAttachments(cfg.Accounts, func(f string, a ...any) { fmt.Printf(f+"\n", a...) })
+	}
 	srv := ui.New(ws, *demoMode)
 	ln, err := ui.Listen(*port)
 	if err != nil {

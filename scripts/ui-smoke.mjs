@@ -60,6 +60,8 @@ const ev = async (expr) => {
 };
 const key = (k, code, vk) => send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk })
   .then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk }));
+const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, ...extra });
+const rect = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; })()`);
 const shot = async (name) => {
   const r = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
@@ -95,7 +97,7 @@ check('menus run left to right after the icons', hdr.menus.map((m) => m.t).join(
 check('Help is the last menu, at the far right', hdr.help.t === 'Help' && hdr.help.right > hdr.width - 24 && hdr.help.right <= hdr.width, JSON.stringify(hdr.help));
 
 // ---- mail view ----
-check('mail list shows all 16 demo messages', (await ev("document.querySelectorAll('#message-list .row').length")) === 16);
+check('mail list shows all 17 demo messages', (await ev("document.querySelectorAll('#message-list .row').length")) === 17);
 const tree = await ev("[...document.querySelectorAll('#folders .tree-row .name')].map((n) => n.textContent)");
 check('folder tree: All mail, both accounts, nested Archive/2026', tree.length >= 8 && tree.includes('2026') && tree[0].startsWith('All mail'), tree.join(' | '));
 await shot('1-mail');
@@ -115,6 +117,135 @@ check('HTML message opens in a sandboxed frame without scripts', msg.sandbox ===
 check('remote content notice shown', /blocked/i.test(msg.notice || ''));
 await shot('2-message');
 
+// ---- columns, sorting, attachment column, saved settings ----
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = ''; s.dispatchEvent(new Event('input')); })()");
+await sleep(900);
+const heads = () => ev("[...document.querySelectorAll('#list-head .hcell')].map((c) => c.dataset.col)");
+check('default columns: star, attachment, from, subject, date', (await heads()).join() === 'star,attach,from,subject,date', (await heads()).join());
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'agenda'; s.dispatchEvent(new Event('input')); })()");
+await sleep(800);
+check('the attachment column shows a paperclip for a message with a file', (await ev("document.querySelector('#message-list .row .c-attach').textContent")) === '📎');
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = ''; s.dispatchEvent(new Event('input')); })()");
+await sleep(800);
+const noClip = await ev("[...document.querySelectorAll('#message-list .row')].filter((r) => r.querySelector('.c-attach').textContent === '📎').length");
+check('only that one message shows a paperclip', noClip === 1, String(noClip));
+
+await ev("document.querySelector('#list-head [data-col=subject]').click()");
+await sleep(700);
+let subs = await ev("[...document.querySelectorAll('#message-list .row .c-subject')].map((c) => c.firstChild.textContent.toLowerCase())");
+check('clicking Subject sorts A to Z (done by the server)', subs.length > 10 && subs.every((v, i) => i === 0 || subs[i - 1] <= v) && (await ev("document.querySelector('#list-head [data-col=subject]').getAttribute('aria-sort')")) === 'ascending');
+await ev("document.querySelector('#list-head [data-col=subject]').click()");
+await sleep(700);
+subs = await ev("[...document.querySelectorAll('#message-list .row .c-subject')].map((c) => c.firstChild.textContent.toLowerCase())");
+check('clicking again sorts Z to A', subs.every((v, i) => i === 0 || subs[i - 1] >= v));
+await ev("document.querySelector('#list-head [data-col=date]').click()");
+await sleep(700);
+
+// column picker
+await ev("document.querySelector('.hpicker').click()");
+await sleep(200);
+const picker = await ev("[...document.querySelectorAll('#col-picker .menu-item')].map((i) => i.textContent.trim())");
+check('the column picker lists every column and a reset', picker.length === 11 && picker.some((t) => t.startsWith('Size')) && picker.some((t) => t.startsWith('Reset')), picker.join('|'));
+await ev("[...document.querySelectorAll('#col-picker .menu-item')].find((i) => i.textContent.includes('Size')).click()");
+await ev("[...document.querySelectorAll('#col-picker .menu-item')].find((i) => i.textContent.includes('Account')).click()");
+await sleep(300);
+check('adding Size and Account adds them to the header and every row', (await heads()).join() === 'star,attach,from,subject,size,account,date' && (await ev("document.querySelectorAll('#message-list .row .c-size').length")) > 10, (await heads()).join());
+await shot('2b-columns');
+await key('Escape', 'Escape', 27);
+
+// drag to reorder: move Date in front of From
+const dragEvents = (srcCol, overSel, x, endY) => ev(`(() => {
+  const head = document.querySelector('#list-head'), src = head.querySelector('[data-col=${srcCol}]');
+  const dt = new DataTransfer();
+  const fire = (el, type, init) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, ...init }));
+  fire(src, 'dragstart', {});
+  ${overSel ? `fire(head, 'dragover', { clientX: ${x}, clientY: head.getBoundingClientRect().top + 5 }); fire(head, 'drop', { clientX: ${x}, clientY: head.getBoundingClientRect().top + 5 });` : ''}
+  fire(src, 'dragend', { clientX: ${endY === null ? 0 : 400}, clientY: ${endY === null ? 0 : endY} });
+})()`);
+const fromRect = await rect('#list-head [data-col=from]');
+await dragEvents('date', true, Math.round(fromRect.x + 3), null);
+await sleep(400);
+check('dragging a header to a new place reorders the columns and rows', (await heads()).join() === 'star,attach,date,from,subject,size,account' &&
+  (await ev("[...document.querySelectorAll('#message-list .row')][0].children[2].className.includes('c-date')")), (await heads()).join());
+
+// drag a header out of the header bar to remove it
+const headBox = await rect('#list-head');
+await dragEvents('size', false, 0, Math.round(headBox.b + 120));
+await sleep(400);
+check('dragging a header out of the bar removes the column', !(await heads()).includes('size'), (await heads()).join());
+await dragEvents('account', false, 0, null); // cancelled drag (no position): must not remove
+await sleep(200);
+check('a cancelled drag keeps the column', (await heads()).includes('account'));
+
+// resize with the real mouse
+const sb = await rect('#list-head [data-col=subject] .resizer');
+const widthBefore = (await rect('#list-head [data-col=subject]')).w;
+await mouse('mousePressed', sb.x + sb.w / 2, sb.y + sb.h / 2);
+await mouse('mouseMoved', sb.x + sb.w / 2 - 70, sb.y + sb.h / 2, { buttons: 1 });
+await mouse('mouseReleased', sb.x + sb.w / 2 - 70, sb.y + sb.h / 2);
+await sleep(300);
+const widthAfter = (await rect('#list-head [data-col=subject]')).w;
+check('dragging the edge of a header resizes the column', widthAfter < widthBefore - 40, `${Math.round(widthBefore)} -> ${Math.round(widthAfter)}`);
+await sleep(600);
+
+// settings survive a restart of the page (they are stored on the server)
+const saved = await ev("fetch('/api/state').then((r) => r.json()).then((s) => s.prefs.columns)");
+check('the column setup is saved on the server', typeof saved === 'string' && JSON.parse(saved).map((c) => c.id).join() === 'star,attach,date,from,subject,account', saved);
+await send('Page.reload');
+await sleep(2200);
+check('after reloading the page the columns are as I left them', (await heads()).join() === 'star,attach,date,from,subject,account', (await heads()).join());
+
+// reset
+await ev("document.querySelector('.hpicker').click()");
+await sleep(150);
+await ev("[...document.querySelectorAll('#col-picker .menu-item')].find((i) => i.textContent.includes('Reset')).click()");
+await sleep(300);
+await key('Escape', 'Escape', 27);
+check('Reset to default restores the original columns', (await heads()).join() === 'star,attach,from,subject,date');
+
+// ---- many messages at once, and spam ----
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'from:priya'; s.dispatchEvent(new Event('input')); })()");
+await sleep(900);
+const priya = await ev("document.querySelectorAll('#message-list .row').length");
+const unreadP = await ev("document.querySelectorAll('#message-list .row.unread').length");
+await ev("document.querySelector('#message-list').focus()");
+await key('a', 'KeyA', 65).catch(() => {});
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
+await sleep(400);
+check('Ctrl+A selects every listed message and the pane says how many', (await ev("document.querySelectorAll('#message-list .row.selected').length")) === priya && new RegExp(`${priya} messages selected`).test(await ev("document.querySelector('#message-pane').textContent")), `${priya} rows`);
+await ev("[...document.querySelectorAll('#message-pane .tool-btn')].find((b) => b.textContent === 'Mark read').click()");
+await sleep(800);
+check('Mark read applies to all selected at once', unreadP > 0 && (await ev("document.querySelectorAll('#message-list .row.unread').length")) === 0, `${unreadP} unread before`);
+
+// ctrl+click adds one, shift+click selects a range
+await ev(`(() => { const rows = [...document.querySelectorAll('#message-list .row')]; const ck = (r, init) => r.dispatchEvent(new MouseEvent('click', { bubbles: true, ...init })); ck(rows[0], {}); ck(rows[2], { ctrlKey: true }); })()`);
+await sleep(300);
+check('Ctrl+click adds a message to the selection', (await ev("document.querySelectorAll('#message-list .row.selected').length")) === 2);
+await ev(`(() => { const rows = [...document.querySelectorAll('#message-list .row')]; rows[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); rows[2].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })); })()`);
+await sleep(300);
+check('Shift+click selects the whole range', (await ev("document.querySelectorAll('#message-list .row.selected').length")) === 3);
+
+// spam / not spam
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'subject:Invoice'; s.dispatchEvent(new Event('input')); })()");
+await sleep(800);
+await ev("document.querySelector('#message-list .row').click()");
+await sleep(700);
+check('the message pane offers Spam', (await ev("document.querySelector('#btn-spam').textContent")) === 'Spam');
+const totalBefore = await ev("(async () => { const r = await fetch('/api/messages?limit=500').then((x) => x.json()); return r.messages.length; })()");
+await ev("document.querySelector('#btn-spam').click()");
+await sleep(900);
+const totalAfter = await ev("(async () => { const r = await fetch('/api/messages?limit=500').then((x) => x.json()); return r.messages.length; })()");
+check('Spam moves the message out of the lists at once', totalAfter === totalBefore - 1, `${totalBefore} -> ${totalAfter}`);
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'prize'; s.dispatchEvent(new Event('input')); })()");
+await sleep(800);
+await ev("document.querySelector('#message-list .row').click()");
+await sleep(700);
+check('a message in the Junk folder offers Not spam instead', (await ev("document.querySelector('#btn-spam').textContent")) === 'Not spam');
+await shot('2c-spam');
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = ''; s.dispatchEvent(new Event('input')); })()");
+await sleep(800);
+
 // ---- read state, star, reply, compose ----
 await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'subject:Q4'; s.dispatchEvent(new Event('input')); })()");
 await sleep(900);
@@ -126,7 +257,7 @@ check('opening an unread message marks it read', unreadBefore >= 1 && (await ev(
 await ev("document.querySelector('#btn-star').click()");
 await sleep(500);
 check('star button stars the message and the list shows it', (await ev("document.querySelector('#btn-star').textContent")).includes('Starred') &&
-  (await ev("document.querySelector('#message-list .row .flag').textContent")) === '★');
+  (await ev("document.querySelector('#message-list .row .c-star').textContent")) === '★');
 await ev("[...document.querySelectorAll('.msg-actions .tool-btn')].find((b) => b.textContent === 'Mark unread').click()");
 await sleep(500);
 check('Mark unread makes the row bold again', await ev("document.querySelector('#message-list .row').classList.contains('unread')"));
@@ -134,7 +265,7 @@ check('Mark unread makes the row bold again', await ev("document.querySelector('
 await ev("[...document.querySelectorAll('#menubar .menu-btn')].find((b) => b.textContent === 'Message').click()");
 await sleep(150);
 const msgMenu = await ev("[...document.querySelectorAll('.menu .menu-item')].map((i) => i.querySelector('span:nth-child(2)').textContent + (i.disabled ? ' (disabled)' : ''))");
-check('Message menu offers New, Reply, Reply all, Forward, read, star, Archive and Delete', /^New message\|Reply\|Reply all\|Forward\|Mark as (read|unread)\|(Add|Remove) star\|Archive\|Delete$/.test(msgMenu.join('|')), msgMenu.join('|'));
+check('Message menu offers New, Reply, Reply all, Forward, read, star, Spam, Archive and Delete', /^New message\|Reply\|Reply all\|Forward\|Mark as (read|unread)\|(Add|Remove) star\|(Not spam|Spam)\|Archive\|Delete$/.test(msgMenu.join('|')), msgMenu.join('|'));
 await key('Escape', 'Escape', 27);
 
 // ---- delete and archive (on messages the later checks do not need) ----

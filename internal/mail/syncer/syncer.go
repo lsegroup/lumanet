@@ -22,6 +22,7 @@ import (
 	"lse.group/lumanet/internal/config"
 	"lse.group/lumanet/internal/layout"
 	"lse.group/lumanet/internal/mail/mbox"
+	"lse.group/lumanet/internal/mail/mimeutil"
 	"lse.group/lumanet/internal/mail/store"
 )
 
@@ -409,6 +410,10 @@ func downloadBatch(c *imapclient.Client, account, folder, path string, uidValidi
 			continue // vanished between the two requests
 		}
 		sm := toMessage(account, folder, m)
+		sm.HasAttach = 0
+		if mimeutil.HasAttachment(raw) {
+			sm.HasAttach = 1
+		}
 		entries = append(entries, mbox.Entry{
 			Message:  raw,
 			Received: m.InternalDate,

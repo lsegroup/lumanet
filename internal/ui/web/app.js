@@ -42,9 +42,17 @@ const api = {
   },
 };
 
+// Preferences live on the server (config.json), not in the browser: the address of the
+// local server changes on every start, so the browser would forget them.
 const store = {
-  get(k, d) { try { return localStorage.getItem('lumanet.' + k) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('lumanet.' + k, v); } catch { /* private mode */ } },
+  prefs: {}, loaded: false, timers: {},
+  get(k, d) { const v = this.prefs[k]; return v === undefined ? d : v; },
+  set(k, v) {
+    v = String(v);
+    this.prefs[k] = v;
+    clearTimeout(this.timers[k]);
+    this.timers[k] = setTimeout(() => api.post('/api/prefs', { key: k, value: v }).catch(() => {}), 300);
+  },
 };
 
 function unescapeName(s) {
@@ -74,8 +82,9 @@ const state = {
   view: 'mail',
   sel: { kind: 'all' },
   expanded: new Set(),
-  mail: { items: [], more: false, selected: null, gen: 0 },
-  cal: { mode: store.get('calMode', 'month'), cursor: startOfDay(new Date()), gen: 0 },
+  mail: { items: [], more: false, selected: null, sel: new Set(), anchor: null, current: null, gen: 0 },
+  columns: [], sort: { key: 'date', dir: 'desc' },
+  cal: { mode: 'month', cursor: startOfDay(new Date()), gen: 0 },
   contacts: { items: [], selected: null, book: null, gen: 0 },
   job: null,
 };
@@ -117,19 +126,22 @@ const menusLeft = [
     })) },
   ] },
   { label: 'Message', items: () => {
-    const has = !!state.mail.current, cur = state.mail.current;
+    const m = state.mail, cur = m.current, n = m.sel.size, one = !!cur && n === 1;
+    const sel = selectedItems();
+    const allUnread = sel.length > 0 && sel.every((x) => x.unread), allStar = sel.length > 0 && sel.every((x) => x.flagged);
     return [
       { label: 'New message', run: () => openCompose({}) },
       '-',
-      { label: 'Reply', disabled: !has, run: () => replyTo('reply') },
-      { label: 'Reply all', disabled: !has, run: () => replyTo('all') },
-      { label: 'Forward', disabled: !has, run: () => replyTo('forward') },
+      { label: 'Reply', disabled: !one, run: () => replyTo('reply') },
+      { label: 'Reply all', disabled: !one, run: () => replyTo('all') },
+      { label: 'Forward', disabled: !one, run: () => replyTo('forward') },
       '-',
-      { label: cur && cur.unread ? 'Mark as read' : 'Mark as unread', disabled: !has, run: () => toggleSeen() },
-      { label: cur && cur.flagged ? 'Remove star' : 'Add star', disabled: !has, run: () => toggleStar() },
+      { label: allUnread ? 'Mark as read' : 'Mark as unread', disabled: !n, run: () => actOn(allUnread ? 'read' : 'unread') },
+      { label: allStar ? 'Remove star' : 'Add star', disabled: !n, run: () => actOn(allStar ? 'unstar' : 'star') },
       '-',
-      { label: 'Archive', disabled: !has, run: () => moveMessage('archive') },
-      { label: 'Delete', key: 'Del', disabled: !has, run: () => moveMessage('trash') },
+      { label: spamLabel(), disabled: !n, run: () => actOn('junk') },
+      { label: 'Archive', disabled: !n, run: () => actOn('archive') },
+      { label: 'Delete', key: 'Del', disabled: !n, run: () => actOn('trash') },
     ];
   } },
   { label: 'Tools', items: () => [
@@ -291,6 +303,7 @@ function updateStatusRight() {
 /* ---------- state refresh ---------- */
 async function refreshState() {
   const s = await api.get('/api/state');
+  if (!store.loaded) { store.prefs = { ...(s.prefs || {}) }; store.loaded = true; }
   state.info = s.version; state.themes = s.themes; state.theme = s.theme; state.accounts = s.accounts;
   state.folders = s.folders; state.calendars = s.calendars; state.books = s.books; state.demo = s.demo; state.pending = s.pending || 0; state.dataDir = s.dataDir || '';
   renderFolders();
@@ -385,6 +398,186 @@ function sortFolder(a, b) {
   return a.localeCompare(b, undefined, { sensitivity: 'base' });
 }
 
+/* ---------- mail: columns ---------- */
+const COLUMNS = {
+  star:    { label: 'Starred', icon: '★', w: 30, min: 28, sort: 'star' },
+  read:    { label: 'Unread', icon: '●', w: 30, min: 28, sort: 'read' },
+  attach:  { label: 'Attachment', icon: '📎', w: 30, min: 28, sort: 'attach' },
+  from:    { label: 'From', w: 220, min: 90, sort: 'from' },
+  to:      { label: 'To', w: 200, min: 90, sort: 'to' },
+  subject: { label: 'Subject', w: null, min: 160, sort: 'subject' },
+  date:    { label: 'Date', w: 130, min: 80, sort: 'date' },
+  size:    { label: 'Size', w: 80, min: 60, sort: 'size' },
+  account: { label: 'Account', w: 120, min: 70, sort: 'account' },
+  folder:  { label: 'Folder', w: 140, min: 70, sort: 'folder' },
+};
+const DEFAULT_COLUMNS = [{ id: 'star' }, { id: 'attach' }, { id: 'from' }, { id: 'subject' }, { id: 'date' }];
+const DESC_FIRST = ['date', 'size', 'attach', 'star', 'read'];
+
+function loadColumnPrefs() {
+  let cols = null, sort = null;
+  try { cols = JSON.parse(store.get('columns', 'null')); } catch { /* use the default */ }
+  try { sort = JSON.parse(store.get('sort', 'null')); } catch { /* use the default */ }
+  cols = Array.isArray(cols) ? cols.filter((c, i, a) => c && COLUMNS[c.id] && a.findIndex((x) => x && x.id === c.id) === i) : [];
+  state.columns = (cols.length ? cols : DEFAULT_COLUMNS).map((c) => ({ id: c.id, w: Number.isFinite(c.w) ? c.w : undefined }));
+  const valid = Object.values(COLUMNS).some((d) => sort && d.sort === sort.key);
+  state.sort = valid && (sort.dir === 'asc' || sort.dir === 'desc') ? { key: sort.key, dir: sort.dir } : { key: 'date', dir: 'desc' };
+}
+function saveColumns() { store.set('columns', JSON.stringify(state.columns.map((c) => ({ id: c.id, w: c.w })))); }
+function colWidth(c) { return c.w !== undefined ? c.w : COLUMNS[c.id].w; } // null = takes the remaining space
+
+function colTemplate() {
+  const cols = state.columns, anyFlex = cols.some((c) => colWidth(c) === null);
+  // One column takes the free space; if the user fixed them all, the end of the header (with the ⋮ button) does.
+  return cols.map((c) => {
+    const w = colWidth(c), min = COLUMNS[c.id].min;
+    return w === null ? `minmax(${min}px, 1fr)` : `${w}px`;
+  }).join(' ') + (anyFlex ? ' 30px' : ' minmax(30px, 1fr)');
+}
+
+let dragCol = null, dropHandled = false, resizing = false;
+
+function renderHeader() {
+  const head = $('#list-head');
+  $('#list-pane').style.setProperty('--cols', colTemplate());
+  const cells = state.columns.map((c) => {
+    const def = COLUMNS[c.id], active = state.sort.key === def.sort;
+    const cell = h('div', {
+      class: 'hcell' + (def.icon ? ' c-icon' : ''), role: 'columnheader', draggable: 'true', 'data-col': c.id,
+      'aria-sort': active ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : 'none',
+      title: `${def.label}. Click to sort. Drag to move it, or out of the header to remove it. Drag the edge to resize.`,
+    },
+    h('span', { class: 'hlabel', text: def.icon || def.label }),
+    active ? h('span', { class: 'sortmark', text: state.sort.dir === 'asc' ? '▲' : '▼' }) : null,
+    h('span', { class: 'resizer', 'aria-hidden': 'true' }));
+    wireHeaderCell(cell, c);
+    return cell;
+  });
+  const picker = h('button', { class: 'hpicker', type: 'button', title: 'Choose columns', 'aria-label': 'Choose columns', text: '⋮',
+    on: { click: (e) => { e.stopPropagation(); toggleColumnPicker(); } } });
+  head.replaceChildren(...cells, picker, h('div', { id: 'drop-marker', hidden: true }));
+}
+
+function wireHeaderCell(cell, col) {
+  cell.addEventListener('click', (e) => { if (!e.target.closest('.resizer')) toggleSort(COLUMNS[col.id].sort); });
+  cell.addEventListener('dragstart', (e) => {
+    if (resizing) { e.preventDefault(); return; }
+    dragCol = col.id; dropHandled = false;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', col.id);
+    cell.classList.add('dragging');
+  });
+  cell.addEventListener('dragend', (e) => {
+    cell.classList.remove('dragging');
+    $('#drop-marker').hidden = true;
+    const id = dragCol; dragCol = null;
+    if (dropHandled || !id) return;
+    // dropped somewhere that is not the header: if that was inside the window, the column is removed
+    const r = $('#list-head').getBoundingClientRect();
+    const inWindow = e.clientX > 0 || e.clientY > 0;
+    const outside = e.clientY < r.top - 6 || e.clientY > r.bottom + 6 || e.clientX < r.left - 6 || e.clientX > r.right + 6;
+    if (inWindow && outside) hideColumn(id);
+  });
+  const rz = $('.resizer', cell);
+  rz.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); resizing = true; }); // never start a column drag from the edge
+  rz.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    resizing = true;
+    cell.draggable = false;
+    rz.setPointerCapture(e.pointerId);
+    const startX = e.clientX, startW = cell.getBoundingClientRect().width, min = COLUMNS[col.id].min;
+    const move = (ev) => { col.w = Math.round(Math.max(min, Math.min(900, startW + ev.clientX - startX))); $('#list-pane').style.setProperty('--cols', colTemplate()); };
+    const up = () => { rz.removeEventListener('pointermove', move); rz.removeEventListener('pointerup', up); cell.draggable = true; resizing = false; saveColumns(); };
+    rz.addEventListener('pointermove', move);
+    rz.addEventListener('pointerup', up);
+  });
+}
+
+function insertIndex(x) {
+  const cells = $$('#list-head .hcell');
+  for (let i = 0; i < cells.length; i++) {
+    const r = cells[i].getBoundingClientRect();
+    if (x < r.left + r.width / 2) return i;
+  }
+  return cells.length;
+}
+function moveColumn(id, idx) {
+  const from = state.columns.findIndex((c) => c.id === id);
+  if (from < 0) return;
+  const [c] = state.columns.splice(from, 1);
+  state.columns.splice(idx > from ? idx - 1 : idx, 0, c);
+  saveColumns(); renderHeader(); renderList();
+}
+function hideColumn(id) {
+  if (state.columns.length <= 1) { setStatus('At least one column must stay.', true); return; }
+  state.columns = state.columns.filter((c) => c.id !== id);
+  saveColumns(); renderHeader(); renderList();
+  setStatus(`Column “${COLUMNS[id].label}” removed. Use the ⋮ button at the end of the header to add it again.`);
+}
+function toggleColumn(id) {
+  if (state.columns.some((c) => c.id === id)) {
+    if (state.columns.length > 1) state.columns = state.columns.filter((c) => c.id !== id);
+  } else {
+    const at = state.columns.findIndex((c) => c.id === 'date');
+    state.columns.splice(at < 0 ? state.columns.length : at, 0, { id, w: undefined });
+  }
+  saveColumns(); renderHeader(); renderList();
+}
+function resetColumns() {
+  state.columns = DEFAULT_COLUMNS.map((c) => ({ id: c.id, w: undefined }));
+  saveColumns(); renderHeader(); renderList();
+}
+function toggleSort(key) {
+  state.sort = state.sort.key === key
+    ? { key, dir: state.sort.dir === 'asc' ? 'desc' : 'asc' }
+    : { key, dir: DESC_FIRST.includes(key) ? 'desc' : 'asc' };
+  store.set('sort', JSON.stringify(state.sort));
+  renderHeader();
+  loadMessages(false);
+}
+
+(function wireHeaderDrop() {
+  const head = $('#list-head');
+  head.addEventListener('dragover', (e) => {
+    if (!dragCol) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const cells = $$('.hcell', head), i = insertIndex(e.clientX), hr = head.getBoundingClientRect();
+    const x = i < cells.length ? cells[i].getBoundingClientRect().left : cells[cells.length - 1].getBoundingClientRect().right;
+    const mk = $('#drop-marker');
+    mk.style.left = x - hr.left + 'px';
+    mk.hidden = false;
+  });
+  head.addEventListener('dragleave', (e) => { if (!head.contains(e.relatedTarget)) $('#drop-marker').hidden = true; });
+  head.addEventListener('drop', (e) => {
+    if (!dragCol) return;
+    e.preventDefault();
+    dropHandled = true;
+    $('#drop-marker').hidden = true;
+    moveColumn(dragCol, insertIndex(e.clientX));
+  });
+})();
+
+function toggleColumnPicker() {
+  const old = $('#col-picker');
+  if (old) { old.remove(); return; }
+  const panel = h('div', { class: 'menu col-picker', id: 'col-picker', role: 'menu' });
+  const draw = () => panel.replaceChildren(
+    ...Object.entries(COLUMNS).map(([id, def]) => {
+      const on = state.columns.some((c) => c.id === id);
+      return h('button', { class: 'menu-item', role: 'menuitemcheckbox', 'aria-checked': String(on), type: 'button',
+        on: { click: (e) => { e.stopPropagation(); toggleColumn(id); draw(); } } },
+      h('span', { text: on ? '✓' : '' }), h('span', { text: def.label + (def.icon ? `  ${def.icon}` : '') }), h('span', { class: 'key' }));
+    }),
+    h('div', { class: 'menu-sep', role: 'separator' }),
+    h('button', { class: 'menu-item', type: 'button', on: { click: (e) => { e.stopPropagation(); resetColumns(); draw(); } } },
+      h('span'), h('span', { text: 'Reset to default' }), h('span', { class: 'key' })));
+  draw();
+  $('#list-pane').append(panel);
+}
+document.addEventListener('click', () => $('#col-picker')?.remove());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#col-picker')?.remove(); });
+
 /* ---------- mail: list ---------- */
 function mailParams(offset) {
   const q = $('#mail-search').value.trim(), sel = state.sel, p = new URLSearchParams();
@@ -399,6 +592,8 @@ function mailParams(offset) {
   }
   p.set('limit', '100');
   p.set('offset', String(offset));
+  p.set('sort', state.sort.key);
+  p.set('dir', state.sort.dir);
   return p;
 }
 
@@ -409,6 +604,9 @@ async function loadMessages(append) {
     if (gen !== m.gen) return;
     m.items = append ? m.items.concat(r.messages) : r.messages;
     m.more = r.more;
+    // drop selections that are no longer in the list
+    const ids = new Set(m.items.map((x) => x.id));
+    for (const id of [...m.sel]) if (!ids.has(id)) m.sel.delete(id);
   } catch (e) {
     if (gen !== m.gen) return;
     m.items = []; m.more = false;
@@ -418,8 +616,24 @@ async function loadMessages(append) {
   updateStatusRight();
 }
 
+function cellText(it, id) {
+  switch (id) {
+    case 'star': return it.flagged ? '★' : '';
+    case 'read': return it.unread ? '●' : '';
+    case 'attach': return it.hasAttach ? '📎' : '';
+    case 'from': return it.from;
+    case 'to': return it.to;
+    case 'subject': return it.subject || '(no subject)';
+    case 'date': return fmtListDate(it.date);
+    case 'size': return fmtSize(it.size);
+    case 'account': return it.account;
+    case 'folder': return it.folder;
+    default: return '';
+  }
+}
+
 function renderList() {
-  const box = $('#message-list'), m = state.mail;
+  const box = $('#message-list'), m = state.mail, keep = box.scrollTop;
   if (m.items.length === 0) {
     const hasMail = state.folders.length > 0;
     box.replaceChildren(h('div', { class: 'empty' },
@@ -429,49 +643,95 @@ function renderList() {
         : state.accounts.length === 0
           ? [h('h3', { text: 'No accounts yet' }), h('div', { text: 'Add your mail account to start. Enter your address and password; lumanet finds the servers itself.' }),
              h('div', { style: { 'margin-top': '14px' } }, h('button', { class: 'tool-btn primary', type: 'button', text: 'Add account…', on: { click: () => { openAccountForm(null); } } }))]
-          : [h('h3', { text: 'No mail downloaded yet' }), h('div', { text: 'Choose File → Sync all accounts (F5).' })]));
+          : [h('h3', { text: 'No mail downloaded yet' }), h('div', { text: state.syncing ? 'Your mail is being downloaded…' : 'Choose File → Sync all accounts (F5).' })]));
     return;
   }
   const searching = $('#mail-search').value.trim() !== '' || state.sel.kind !== 'folder';
+  const showWhere = searching && !state.columns.some((c) => c.id === 'account' || c.id === 'folder');
   const frag = document.createDocumentFragment();
   for (const it of m.items) {
+    const on = m.sel.has(it.id);
     const row = h('div', {
-      class: `row ${it.unread ? 'unread' : ''} ${m.selected === it.id ? 'selected' : ''}`, role: 'option',
-      'data-id': it.id, 'aria-selected': String(m.selected === it.id), on: { click: () => selectMessage(it.id) },
-    },
-      h('span', { class: 'flag', text: it.flagged ? '★' : '' }),
-      h('span', { text: it.from, title: it.fromAddr }),
-      h('span', { title: it.subject }, it.subject || '(no subject)',
-        searching ? h('span', { class: 'where', text: `${it.account} · ${it.folder}` }) : null),
-      h('span', { class: 'date', text: fmtListDate(it.date), title: new Date(it.date).toLocaleString() }));
+      class: `row ${it.unread ? 'unread' : ''} ${on ? 'selected' : ''}`, role: 'option',
+      'data-id': it.id, 'aria-selected': String(on), on: { click: (e) => onRowClick(e, it.id) },
+    }, ...state.columns.map((c) => {
+      const text = cellText(it, c.id);
+      const cell = h('div', { class: `cell c-${c.id}${COLUMNS[c.id].icon ? ' c-icon' : ''}`, title: c.id === 'from' ? it.fromAddr : (c.id === 'date' ? new Date(it.date).toLocaleString() : text) },
+        text, c.id === 'subject' && showWhere ? h('span', { class: 'where', text: `${it.account} · ${it.folder}` }) : null);
+      if (c.id === 'star') cell.addEventListener('click', (e) => { e.stopPropagation(); setFlags(it.id, { flagged: !it.flagged }); });
+      if (c.id === 'read') cell.addEventListener('click', (e) => { e.stopPropagation(); setFlags(it.id, { seen: it.unread }); });
+      return cell;
+    }), h('div'));
     frag.append(row);
   }
   if (m.more) frag.append(h('div', { class: 'more' }, h('button', { class: 'tool-btn', text: 'Load more', on: { click: () => loadMessages(true) } })));
   box.replaceChildren(frag);
+  box.scrollTop = keep;
+}
+
+/* ---------- mail: selection (one message, or many) ---------- */
+function selectedItems() { return state.mail.items.filter((x) => state.mail.sel.has(x.id)); }
+
+function paintSelection(scrollTo) {
+  $$('#message-list .row').forEach((r) => {
+    const on = state.mail.sel.has(Number(r.dataset.id));
+    r.classList.toggle('selected', on);
+    r.setAttribute('aria-selected', String(on));
+    if (on && scrollTo === Number(r.dataset.id)) r.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function showSelection() {
+  const m = state.mail;
+  if (m.sel.size === 1) { m.selected = [...m.sel][0]; showMessage(m.selected); }
+  else if (m.sel.size > 1) { m.selected = null; showMultiPane(); }
+  else { m.selected = null; m.current = null; showPlaceholder(); }
+  updateStatusRight();
+}
+
+function onRowClick(e, id) {
+  const m = state.mail, ids = m.items.map((x) => x.id);
+  if (e.shiftKey && m.anchor !== null && ids.includes(m.anchor)) {
+    const a = ids.indexOf(m.anchor), b = ids.indexOf(id);
+    m.sel = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
+  } else if (e.ctrlKey || e.metaKey) {
+    if (m.sel.has(id)) m.sel.delete(id); else m.sel.add(id);
+    m.anchor = id;
+  } else {
+    m.sel = new Set([id]);
+    m.anchor = id;
+  }
+  paintSelection();
+  showSelection();
 }
 
 function selectMessage(id, scroll) {
-  state.mail.selected = id;
-  $$('#message-list .row').forEach((r) => {
-    const on = Number(r.dataset.id) === id;
-    r.classList.toggle('selected', on);
-    r.setAttribute('aria-selected', String(on));
-    if (on && scroll) r.scrollIntoView({ block: 'nearest' });
-  });
-  showMessage(id);
+  const m = state.mail;
+  m.sel = new Set([id]); m.anchor = id;
+  paintSelection(scroll ? id : undefined);
+  showSelection();
 }
 
 $('#message-list').addEventListener('keydown', (e) => {
-  const items = state.mail.items;
+  const m = state.mail, items = m.items;
   if (!items.length) return;
-  const i = items.findIndex((x) => x.id === state.mail.selected);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault(); m.sel = new Set(items.map((x) => x.id)); paintSelection(); showSelection(); return;
+  }
+  if (e.key === 'Delete' && m.sel.size) { e.preventDefault(); actOn('trash'); return; }
+  const cur = m.anchor !== null ? items.findIndex((x) => x.id === m.anchor) : -1;
   let n = null;
-  if (e.key === 'ArrowDown') n = Math.min(items.length - 1, i + 1);
-  else if (e.key === 'ArrowUp') n = Math.max(0, i < 0 ? 0 : i - 1);
+  if (e.key === 'ArrowDown') n = Math.min(items.length - 1, cur + 1);
+  else if (e.key === 'ArrowUp') n = Math.max(0, cur < 0 ? 0 : cur - 1);
   else if (e.key === 'Home') n = 0;
   else if (e.key === 'End') n = items.length - 1;
-  else if (e.key === 'Delete' && state.mail.selected !== null) { e.preventDefault(); moveMessage('trash'); return; }
-  if (n !== null) { e.preventDefault(); selectMessage(items[n].id, true); }
+  if (n === null) return;
+  e.preventDefault();
+  if (e.shiftKey && m.anchor !== null) {
+    const a = items.findIndex((x) => x.id === m.anchor);
+    m.sel = new Set(items.slice(Math.min(a, n), Math.max(a, n) + 1).map((x) => x.id));
+    paintSelection(items[n].id); showSelection();
+  } else selectMessage(items[n].id, true);
 });
 
 /* ---------- mail: reading pane ---------- */
@@ -496,10 +756,11 @@ async function showMessage(id) {
       h('button', { class: 'tool-btn', type: 'button', text: 'Reply', on: { click: () => replyTo('reply') } }),
       h('button', { class: 'tool-btn', type: 'button', text: 'Reply all', on: { click: () => replyTo('all') } }),
       h('button', { class: 'tool-btn', type: 'button', text: 'Forward', on: { click: () => replyTo('forward') } }),
-      h('button', { id: 'btn-star', class: 'tool-btn' + (state.mail.current.flagged ? ' on' : ''), type: 'button', title: 'Star', text: state.mail.current.flagged ? '★ Starred' : '☆ Star', on: { click: () => toggleStar() } }),
-      h('button', { class: 'tool-btn', type: 'button', text: 'Mark unread', on: { click: () => setFlags(id, { seen: false }) } }),
-      h('button', { class: 'tool-btn', type: 'button', text: 'Archive', on: { click: () => moveMessage('archive') } }),
-      h('button', { class: 'tool-btn danger', type: 'button', text: 'Delete', on: { click: () => moveMessage('trash') } }));
+      h('button', { id: 'btn-star', class: 'tool-btn' + (state.mail.current.flagged ? ' on' : ''), type: 'button', title: 'Star', text: state.mail.current.flagged ? '★ Starred' : '☆ Star', on: { click: () => actOn(state.mail.current && state.mail.current.flagged ? 'unstar' : 'star') } }),
+      h('button', { class: 'tool-btn', type: 'button', text: 'Mark unread', on: { click: () => actOn('unread') } }),
+      h('button', { id: 'btn-spam', class: 'tool-btn', type: 'button', title: 'Move to the Junk folder', text: spamLabel(), on: { click: () => actOn('junk') } }),
+      h('button', { class: 'tool-btn', type: 'button', text: 'Archive', on: { click: () => actOn('archive') } }),
+      h('button', { class: 'tool-btn danger', type: 'button', text: 'Delete', on: { click: () => actOn('trash') } }));
     const head = h('div', { class: 'msg-head' }, actions, h('h2', { text: msg.subject || '(no subject)' }), meta,
       msg.attachments.length ? h('div', { class: 'chips' }, msg.attachments.map((a, i) => h('a', { class: 'chip', href: `/api/messages/${id}/attachments/${i}`, download: a.name, title: `Save ${a.name}`, text: `📎 ${a.name} (${fmtSize(a.size)})` }))) : null);
     const body = h('div', { class: 'msg-body' });
@@ -518,7 +779,7 @@ async function showMessage(id) {
   }
 }
 
-/* ---------- flags: read / star ---------- */
+/* ---------- actions on messages (one or many) ---------- */
 let flagSyncTimer = null;
 function scheduleFlagSync(account) {
   if (state.demo) return;
@@ -528,6 +789,16 @@ function scheduleFlagSync(account) {
   }, 10000);
 }
 
+function isJunkItem(it) {
+  const f = state.folders.find((x) => x.account === it.account && x.name === it.folder);
+  return (f && f.special === '\\Junk') || /^(inbox[./])?(junk|spam)$/i.test(it.folder);
+}
+function spamLabel() {
+  const sel = selectedItems();
+  return sel.length > 0 && sel.every(isJunkItem) ? 'Not spam' : 'Spam';
+}
+
+// A single flag change (the star or dot in the list, mark as read on open).
 async function setFlags(id, patch) {
   try {
     const r = await api.post(`/api/messages/${id}/flags`, patch);
@@ -538,47 +809,81 @@ async function setFlags(id, patch) {
       const star = $('#btn-star');
       if (star) { star.textContent = r.flagged ? '★ Starred' : '☆ Star'; star.classList.toggle('on', r.flagged); }
     }
-    $$('#message-list .row').forEach((row) => {
-      if (Number(row.dataset.id) !== id) return;
-      row.classList.toggle('unread', r.unread);
-      row.querySelector('.flag').textContent = r.flagged ? '★' : '';
-    });
+    renderList();
     const acct = it ? it.account : state.mail.current?.account;
     if (acct) scheduleFlagSync(acct);
     refreshState();
   } catch (e) { setStatus(e.message, true); }
 }
-function toggleSeen() { const c = state.mail.current; if (c) setFlags(c.id, { seen: c.unread }); }
-function toggleStar() { const c = state.mail.current; if (c) setFlags(c.id, { flagged: !c.flagged }); }
 
-/* ---------- delete / archive ---------- */
-function removeFromList(id) {
-  const items = state.mail.items, i = items.findIndex((x) => x.id === id);
-  if (i < 0) return;
-  items.splice(i, 1);
+const DONE_TEXT = {
+  trash: (n) => `Moved ${n} message${n === 1 ? '' : 's'} to the Trash.`,
+  archive: (n) => `Archived ${n} message${n === 1 ? '' : 's'}.`,
+  junk: (n) => `Moved ${n} message${n === 1 ? '' : 's'} between the Junk folder and the Inbox.`,
+  read: (n) => `Marked ${n} as read.`, unread: (n) => `Marked ${n} as unread.`,
+  star: (n) => `Starred ${n}.`, unstar: (n) => `Removed the star from ${n}.`,
+};
+
+function removeFromList(ids) {
+  const m = state.mail, drop = new Set(ids);
+  const first = m.items.findIndex((x) => drop.has(x.id));
+  m.items = m.items.filter((x) => !drop.has(x.id));
+  m.sel = new Set();
   renderList();
-  const next = items[Math.min(i, items.length - 1)];
+  const next = ids.length === 1 && first >= 0 ? m.items[Math.min(first, m.items.length - 1)] : null;
   if (next) selectMessage(next.id, true);
-  else { state.mail.selected = null; state.mail.current = null; showPlaceholder(); }
+  else { m.selected = null; m.current = null; m.anchor = null; showPlaceholder(); }
   updateStatusRight();
 }
 
-async function moveMessage(to, confirmPurge) {
-  const c = state.mail.current;
-  if (!c) return;
+// action: trash, archive, junk (spam, or back to the inbox), read, unread, star, unstar
+async function actOn(action, confirmPurge) {
+  const ids = [...state.mail.sel];
+  if (!ids.length) return;
+  const moves = ['trash', 'archive', 'junk'].includes(action);
   try {
-    const r = await api.post(`/api/messages/${c.id}/move`, { to, confirmPurge: !!confirmPurge });
-    removeFromList(c.id);
-    scheduleFlagSync(r.account);
-    await refreshState();
-    setStatus(r.action === 'purge' ? 'Message deleted permanently.' : r.action === 'archive' ? `Archived to “${r.dest}”.` : `Moved to “${r.dest}”.`);
+    const r = await api.post('/api/messages/bulk', { ids, action, confirmPurge: !!confirmPurge });
+    const ok = ids.filter((id) => !r.failed.some((f) => f.id === id));
+    if (moves) removeFromList(ok);
+    else {
+      for (const it of state.mail.items) {
+        if (!ok.includes(it.id)) continue;
+        if (action === 'read') it.unread = false; else if (action === 'unread') it.unread = true;
+        else if (action === 'star') it.flagged = true; else if (action === 'unstar') it.flagged = false;
+      }
+      if (state.mail.current && ok.includes(state.mail.current.id)) {
+        const it = state.mail.items.find((x) => x.id === state.mail.current.id);
+        if (it) { state.mail.current.unread = it.unread; state.mail.current.flagged = it.flagged; }
+      }
+      renderList();
+      if (state.mail.sel.size > 1) showMultiPane();
+      else if (state.mail.selected !== null) { const star = $('#btn-star'); const it = selectedItems()[0]; if (star && it) { star.textContent = it.flagged ? '★ Starred' : '☆ Star'; star.classList.toggle('on', it.flagged); } }
+    }
+    (r.accounts || []).forEach(scheduleFlagSync);
+    refreshState();
+    if (r.failed.length) setStatus(`${r.failed.length} of ${ids.length} could not be changed: ${r.failed[0].error}`, true);
+    else setStatus(DONE_TEXT[action](ok.length));
   } catch (e) {
     if (e.data && e.data.needsConfirm) {
-      if (await askConfirm('Delete permanently?', 'This message is already in the Trash. It will be removed from the server and cannot be restored.', 'Delete permanently')) moveMessage(to, true);
+      const n = e.data.purge || 1;
+      if (await askConfirm('Delete permanently?', `${n === 1 ? 'This message is' : `${n} of these messages are`} already in the Trash. They will be removed from the server and cannot be restored.`, 'Delete permanently')) actOn(action, true);
       return;
     }
     setStatus(e.message, true);
   }
+}
+
+function showMultiPane() {
+  const n = state.mail.sel.size;
+  state.mail.current = null;
+  const btn = (text, fn, cls) => h('button', { class: 'tool-btn ' + (cls || ''), type: 'button', text, on: { click: fn } });
+  $('#message-pane').replaceChildren(h('div', { class: 'multi' },
+    h('h2', { text: `${n} messages selected` }),
+    h('div', { class: 'msg-actions' },
+      btn('Mark read', () => actOn('read')), btn('Mark unread', () => actOn('unread')), btn('Star', () => actOn('star')),
+      btn(spamLabel(), () => actOn('junk')), btn('Archive', () => actOn('archive')), btn('Delete', () => actOn('trash'), 'danger'),
+      btn('Clear selection', () => { state.mail.sel = new Set(); paintSelection(); showSelection(); })),
+    h('p', { class: 'muted', text: 'Ctrl+click adds or removes one message, Shift+click selects a range, Ctrl+A selects everything that is listed.' })));
 }
 
 /* ---------- composer ---------- */
@@ -951,6 +1256,13 @@ async function pollJob() {
     if (j.running) lastSyncAt = Date.now();
     if (j.running) {
       setStatus(`${j.running === 'sync' ? 'Syncing' : 'Rebuilding index'}… ${last}`);
+      // show folders and counts as they arrive instead of only at the end
+      state.pollCount = (state.pollCount || 0) + 1;
+      if (state.pollCount % 4 === 0) {
+        await refreshState();
+        const m = state.mail;
+        if (!m.sel.size && !$('#mail-search').value.trim() && $('#message-list').scrollTop === 0 && !m.more) loadMessages(false);
+      }
       setTimeout(pollJob, 700);
     } else {
       setStatus(last ? `Done. ${j.log.filter((l) => /error|REJECTED|SKIPPED/.test(l)).slice(-1)[0] || ''}` : 'Ready');
@@ -1040,7 +1352,10 @@ function renderAppearanceTab() {
   $('#tab-appearance').replaceChildren(
     h('h3', { text: 'Appearance' }), h('p', { class: 'sub', text: 'Colors apply at once. You can add your own themes as small JSON files (see Help).' }),
     h('div', { class: 'group' }, h('h4', { text: 'Color theme' }), h('div', { class: 'themes' }, themeCards)),
-    h('div', { class: 'group' }, h('h4', { text: 'Mail layout' }), h('div', { class: 'layout-opts' }, layoutBtns)));
+    h('div', { class: 'group' }, h('h4', { text: 'Mail layout' }), h('div', { class: 'layout-opts' }, layoutBtns)),
+    h('div', { class: 'group' }, h('h4', { text: 'Message list columns' }),
+      h('p', { class: 'muted', text: 'Use the ⋮ button at the end of the list header to add or remove columns. Drag a header to move it, drag it out of the header to remove it, drag its edge to resize.' }),
+      h('button', { class: 'tool-btn', type: 'button', text: 'Reset columns to default', on: { click: () => { resetColumns(); setStatus('Columns reset.'); } } })));
 }
 
 const SYNC_CHOICES = [['0', 'Never (only when I press F5)'], ['5', 'Every 5 minutes'], ['10', 'Every 10 minutes'], ['15', 'Every 15 minutes'], ['30', 'Every 30 minutes'], ['60', 'Every hour']];
@@ -1303,19 +1618,22 @@ async function init() {
   buildMenubar($('#menubar-right'), [menuHelp], true);
   $$('.space-btn').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 
+  try {
+    await refreshState(); // also loads the saved preferences
+    setStatus('Ready');
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+
   const panes = $('#mail-panes');
   panes.dataset.layout = store.get('layout', 'classic');
   for (const [key, prop] of [['folderW', '--folder-w'], ['listW', '--list-w'], ['listH', '--list-h']]) {
     const v = store.get(key, '');
     if (v) panes.style.setProperty(prop, v + 'px');
   }
-
-  try {
-    await refreshState();
-    setStatus('Ready');
-  } catch (e) {
-    setStatus(e.message, true);
-  }
+  state.cal.mode = store.get('calMode', 'month');
+  loadColumnPrefs();
+  renderHeader();
   setView(store.get('view', 'mail'));
   showPlaceholder();
   await loadMessages(false);

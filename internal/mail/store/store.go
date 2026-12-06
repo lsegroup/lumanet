@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	mbox_offset INTEGER NOT NULL DEFAULT -1,
 	mbox_len    INTEGER NOT NULL DEFAULT 0,
 	hidden      INTEGER NOT NULL DEFAULT 0,
+	has_attach  INTEGER NOT NULL DEFAULT -1,
 	UNIQUE (account, folder, uid)
 );
 CREATE TABLE IF NOT EXISTS flag_queue (
@@ -104,6 +105,7 @@ type Message struct {
 	Subject    string
 	Flags      string
 	Size       int64
+	HasAttach  int   // 1 has an attachment, 0 none, -1 not known yet
 	MboxOffset int64 // byte range of the message in the folder's mbox file
 	MboxLen    int64
 }
@@ -112,7 +114,40 @@ func New(db *sql.DB) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	if err := migrate(db); err != nil {
+		return nil, err
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate adds columns that older databases lack. It only ever adds columns, so
+// the data of an existing index is never changed or lost.
+func migrate(db *sql.DB) error {
+	for _, m := range []struct{ table, column, ddl string }{
+		{"messages", "hidden", "INTEGER NOT NULL DEFAULT 0"},
+		{"messages", "has_attach", "INTEGER NOT NULL DEFAULT -1"}, // -1 unknown, 0 no, 1 yes
+		{"folders", "modseq", "INTEGER NOT NULL DEFAULT 0"},
+		{"folders", "special", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, m.table)
+		if err != nil {
+			return err
+		}
+		have := false
+		for rows.Next() {
+			var n string
+			if rows.Scan(&n) == nil && n == m.column {
+				have = true
+			}
+		}
+		rows.Close()
+		if !have {
+			if _, err := db.Exec(`ALTER TABLE ` + m.table + ` ADD COLUMN ` + m.column + ` ` + m.ddl); err != nil {
+				return fmt.Errorf("migrate %s.%s: %w", m.table, m.column, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) FolderState(account, folder string) (uidValidity, lastUID uint32, err error) {
@@ -196,19 +231,20 @@ func (s *Store) Upsert(msgs []Message) error {
 	}
 	defer tx.Rollback()
 	st, err := tx.Prepare(`INSERT INTO messages
-		(account, folder, uid, msgid, date, from_name, from_addr, from_domain, to_addrs, subject, flags, size, mbox_offset, mbox_len)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(account, folder, uid, msgid, date, from_name, from_addr, from_domain, to_addrs, subject, flags, size, mbox_offset, mbox_len, has_attach)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (account, folder, uid) DO UPDATE SET msgid = excluded.msgid, date = excluded.date,
 			from_name = excluded.from_name, from_addr = excluded.from_addr, from_domain = excluded.from_domain,
 			to_addrs = excluded.to_addrs, subject = excluded.subject, flags = excluded.flags, size = excluded.size,
-			mbox_offset = excluded.mbox_offset, mbox_len = excluded.mbox_len`)
+			mbox_offset = excluded.mbox_offset, mbox_len = excluded.mbox_len,
+			has_attach = CASE WHEN excluded.has_attach >= 0 THEN excluded.has_attach ELSE messages.has_attach END`)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	for _, m := range msgs {
 		if _, err := st.Exec(m.Account, m.Folder, m.UID, m.MessageID, m.Date.Unix(), m.FromName,
-			m.FromAddr, m.FromDomain, m.To, m.Subject, m.Flags, m.Size, m.MboxOffset, m.MboxLen); err != nil {
+			m.FromAddr, m.FromDomain, m.To, m.Subject, m.Flags, m.Size, m.MboxOffset, m.MboxLen, m.HasAttach); err != nil {
 			return err
 		}
 	}
@@ -226,6 +262,8 @@ type Query struct {
 	Text       string // full-text over subject, sender and recipients
 	Limit      int
 	Offset     int
+	Sort       string // date (default), from, to, subject, size, attach, star, read, account, folder
+	Asc        bool
 }
 
 func likeEscape(s string) string {
@@ -284,7 +322,7 @@ func (s *Store) Search(q Query) ([]Message, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	sqlText += ` ORDER BY date DESC, id DESC LIMIT ? OFFSET ?`
+	sqlText += ` ORDER BY ` + orderBy(q.Sort, q.Asc) + ` LIMIT ? OFFSET ?`
 	args = append(args, limit, max(q.Offset, 0))
 
 	rows, err := s.db.Query(sqlText, args...)
@@ -303,13 +341,13 @@ func (s *Store) Search(q Query) ([]Message, error) {
 	return out, rows.Err()
 }
 
-const messageColumns = `id, account, folder, uid, msgid, date, from_name, from_addr, from_domain, to_addrs, subject, flags, size, mbox_offset, mbox_len`
+const messageColumns = `id, account, folder, uid, msgid, date, from_name, from_addr, from_domain, to_addrs, subject, flags, size, mbox_offset, mbox_len, has_attach`
 
 func scanMessage(r interface{ Scan(...any) error }) (Message, error) {
 	var m Message
 	var date int64
 	err := r.Scan(&m.ID, &m.Account, &m.Folder, &m.UID, &m.MessageID, &date, &m.FromName,
-		&m.FromAddr, &m.FromDomain, &m.To, &m.Subject, &m.Flags, &m.Size, &m.MboxOffset, &m.MboxLen)
+		&m.FromAddr, &m.FromDomain, &m.To, &m.Subject, &m.Flags, &m.Size, &m.MboxOffset, &m.MboxLen, &m.HasAttach)
 	m.Date = time.Unix(date, 0)
 	return m, err
 }
@@ -557,6 +595,7 @@ var specialNames = map[string][]string{
 	"archive": {"archive", "archives", "all mail", "inbox.archive"},
 	"junk":    {"junk", "spam", "junk e-mail", "inbox.junk"},
 	"sent":    {"sent", "sent items", "sent messages", "inbox.sent"},
+	"inbox":   {"inbox"},
 }
 
 // SetFolderSpecial remembers the special-use role the server gave a folder.
@@ -579,7 +618,7 @@ func (s *Store) SpecialFolder(account, kind string) string {
 		if rows.Scan(&name, &special) != nil {
 			continue
 		}
-		if special == specialAttr[kind] {
+		if attr := specialAttr[kind]; attr != "" && special == attr {
 			return name
 		}
 		names = append(names, name)
@@ -606,7 +645,7 @@ func (s *Store) SpecialFolder(account, kind string) string {
 // already in the Trash is removed for good, only with confirmPurge.
 // It returns what will happen ("trash", "archive" or "purge") and the target.
 func (s *Store) QueueMove(id int64, kind string, confirmPurge bool) (action, dest string, err error) {
-	if kind != "trash" && kind != "archive" {
+	if kind != "trash" && kind != "archive" && kind != "junk" {
 		return "", "", fmt.Errorf("unknown action %q", kind)
 	}
 	var account, folder string
@@ -614,8 +653,17 @@ func (s *Store) QueueMove(id int64, kind string, confirmPurge bool) (action, des
 	if err := s.db.QueryRow(`SELECT account, folder, uid FROM messages WHERE id = ? AND hidden = 0`, id).Scan(&account, &folder, &uid); err != nil {
 		return "", "", err
 	}
-	dest = s.SpecialFolder(account, kind)
+	lookup := kind
 	action = kind
+	if kind == "junk" { // a message already in Junk goes back to the Inbox
+		if junk := s.SpecialFolder(account, "junk"); junk != "" && junk == folder {
+			lookup, action = "inbox", "notjunk"
+		}
+	}
+	dest = s.SpecialFolder(account, lookup)
+	if lookup == "inbox" && dest == "" {
+		dest = "INBOX"
+	}
 	switch {
 	case kind == "trash" && dest != "" && dest == folder:
 		if !confirmPurge {
@@ -623,7 +671,7 @@ func (s *Store) QueueMove(id int64, kind string, confirmPurge bool) (action, des
 		}
 		action, dest = "purge", ""
 	case dest == "":
-		return "", "", fmt.Errorf("%w: no %s folder was found for this account (sync first)", ErrNoSpecialFolder, kind)
+		return "", "", fmt.Errorf("%w: no %s folder was found for this account (sync first)", ErrNoSpecialFolder, lookup)
 	case dest == folder:
 		return "", "", ErrAlreadyThere
 	}
@@ -721,4 +769,60 @@ func (s *Store) Correspondents(q string, limit int) ([]Correspondent, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// orderBy maps a sort name to SQL. Only these fixed expressions are ever used.
+func orderBy(sort string, asc bool) string {
+	expr := map[string]string{
+		"date":    "date",
+		"from":    "lower(from_name || from_addr)",
+		"to":      "to_addrs",
+		"subject": "lower(subject)",
+		"size":    "size",
+		"attach":  "has_attach",
+		"star":    "(instr(flags, '\\Flagged') > 0)",
+		"read":    "(instr(flags, '\\Seen') = 0)",
+		"account": "account",
+		"folder":  "lower(folder)",
+	}[sort]
+	if expr == "" {
+		expr, asc = "date", false
+	}
+	dir := "DESC"
+	if asc {
+		dir = "ASC"
+	}
+	if expr == "date" {
+		return "date " + dir + ", id " + dir
+	}
+	return expr + " " + dir + ", date DESC, id DESC" // ties: newest first
+}
+
+// PendingAttachInfo counts the messages whose attachment status is not known yet.
+func (s *Store) PendingAttachInfo(account string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM messages WHERE account = ? AND has_attach = -1`, account).Scan(&n)
+	return n, err
+}
+
+// SetAttach records the attachment status of messages in one folder.
+func (s *Store) SetAttach(account, folder string, status map[uint32]bool) error {
+	if len(status) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for uid, has := range status {
+		v := 0
+		if has {
+			v = 1
+		}
+		if _, err := tx.Exec(`UPDATE messages SET has_attach = ? WHERE account = ? AND folder = ? AND uid = ?`, v, account, folder, uid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

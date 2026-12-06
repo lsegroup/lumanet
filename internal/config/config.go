@@ -38,6 +38,9 @@ type File struct {
 	Accounts []Account `json:"accounts"`
 	// Theme is the id of the active theme (see internal/plugin).
 	Theme string `json:"theme,omitempty"`
+	// Prefs are interface settings (layout, columns, ...). They live here and not in the
+	// browser because the address of the local server changes on every start.
+	Prefs map[string]string `json:"prefs,omitempty"`
 }
 
 // Home returns ~/.lumanet (or $LUMANET_HOME).

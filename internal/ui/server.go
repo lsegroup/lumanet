@@ -143,6 +143,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/messages/{id}/reply", s.handleReply)
 	mux.HandleFunc("GET /api/messages/{id}/attachments/{n}", s.handleAttachment)
 	mux.HandleFunc("POST /api/send", s.handleSend)
+	mux.HandleFunc("POST /api/messages/bulk", s.handleBulk)
+	mux.HandleFunc("POST /api/prefs", s.handlePref)
 	mux.HandleFunc("POST /api/messages/{id}/flags", s.handleFlags)
 	mux.HandleFunc("POST /api/messages/{id}/move", s.handleMove)
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)

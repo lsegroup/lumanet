@@ -286,3 +286,13 @@ func (w *Workspace) TestConnection(ctx context.Context, a config.Account, pw str
 	}
 	return res
 }
+
+// BackfillAttachments fills in the attachment status of already indexed
+// messages for every account (a one-time job after an upgrade).
+func (w *Workspace) BackfillAttachments(accounts []config.Account, logf func(string, ...any)) {
+	for _, a := range accounts {
+		if err := rebuild.BackfillAttachments(w.Mail, a.Name, w.Layout.Email(a.Name), logf); err != nil {
+			logf("%s: attachment pass failed: %v", a.Name, err)
+		}
+	}
+}

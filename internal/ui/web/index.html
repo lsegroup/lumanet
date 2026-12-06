@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>lumanet</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" href="/brand/lse-logo-16.png">
+  <link id="theme-css" rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-mail" viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.2 4.2 8 8.8l5.8-4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2 6.6h12M5.4 1.6v2.8M10.6 1.6v2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M5 9.2h1.4M9.6 9.2H11M5 11.6h1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-contacts" viewBox="0 0 16 16"><rect x="3.6" y="1.8" width="10" height="12.4" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8.6" cy="6.4" r="1.9" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 11.6c.6-1.5 1.7-2.3 3-2.3s2.4.8 3 2.3M1.6 4.6h2M1.6 8h2M1.6 11.4h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <header id="topbar">
+    <img id="brand" src="/brand/lse-logo-16.png" width="16" height="16" alt="LSE Group" title="LSE Group">
+    <nav id="spaces" aria-label="Applications">
+      <button class="space-btn" data-view="mail" title="Mail (Alt+1)" aria-label="Mail"><svg width="16" height="16"><use href="#i-mail"/></svg></button>
+      <button class="space-btn" data-view="calendar" title="Calendar (Alt+2)" aria-label="Calendar"><svg width="16" height="16"><use href="#i-calendar"/></svg></button>
+      <button class="space-btn" data-view="contacts" title="Address book (Alt+3)" aria-label="Address book"><svg width="16" height="16"><use href="#i-contacts"/></svg></button>
+    </nav>
+    <span class="vsep" aria-hidden="true"></span>
+    <nav id="menubar" role="menubar" aria-label="Main menu"></nav>
+    <span class="spacer"></span>
+    <nav id="menubar-right" role="menubar" aria-label="Help menu"></nav>
+  </header>
+
+  <main id="views">
+    <section id="view-mail" class="view" hidden>
+      <div class="toolbar">
+        <div class="search">
+          <select id="mail-scope" aria-label="Search scope">
+            <option value="all">Everywhere</option>
+            <option value="account">This account</option>
+            <option value="folder">This folder</option>
+          </select>
+          <input id="mail-search" type="search" autocomplete="off" spellcheck="false"
+                 placeholder="Search all mail   e.g. domain:example.com  from:alex  subject:&quot;contract&quot;">
+        </div>
+        <button id="btn-write" class="tool-btn primary" title="Write a new message">Write</button>
+        <button id="btn-sync" class="tool-btn" title="Sync all accounts (F5)">Sync</button>
+      </div>
+      <div id="mail-panes" class="panes" data-layout="classic">
+        <aside id="folders" class="pane" aria-label="Folders"></aside>
+        <div class="splitter v" id="split-folders" role="separator" aria-orientation="vertical"></div>
+        <div id="reading" class="reading">
+          <div id="list-pane" class="pane">
+            <div class="list-head" aria-hidden="true"><span></span><span>From</span><span>Subject</span><span>Date</span></div>
+            <div id="message-list" class="list" role="listbox" tabindex="0" aria-label="Messages"></div>
+          </div>
+          <div class="splitter h" id="split-list" role="separator" aria-orientation="horizontal"></div>
+          <article id="message-pane" class="pane" aria-label="Message"></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-calendar" class="view" hidden>
+      <div class="toolbar">
+        <div class="seg">
+          <button id="cal-today" class="tool-btn">Today</button>
+          <button id="cal-prev" class="tool-btn" aria-label="Previous">&#9664;</button>
+          <button id="cal-next" class="tool-btn" aria-label="Next">&#9654;</button>
+        </div>
+        <h2 id="cal-title"></h2>
+        <span class="spacer"></span>
+        <div class="seg">
+          <button id="cal-mode-month" class="tool-btn" data-mode="month">Month</button>
+          <button id="cal-mode-agenda" class="tool-btn" data-mode="agenda">Agenda</button>
+        </div>
+      </div>
+      <div id="cal-body" class="cal-body"></div>
+    </section>
+
+    <section id="view-contacts" class="view" hidden>
+      <div class="toolbar">
+        <div class="search"><input id="contact-search" type="search" autocomplete="off" spellcheck="false" placeholder="Search contacts by name, company, email or phone"></div>
+      </div>
+      <div class="panes contacts-panes">
+        <aside id="books" class="pane" aria-label="Address books"></aside>
+        <div class="splitter v static"></div>
+        <div id="contact-list" class="pane list" role="listbox" tabindex="0" aria-label="Contacts"></div>
+        <div class="splitter v static"></div>
+        <article id="contact-pane" class="pane" aria-label="Contact"></article>
+      </div>
+    </section>
+  </main>
+
+  <footer id="statusbar"><span id="status-left">Loading…</span><span id="status-right"></span></footer>
+
+  <dialog id="dlg-about" aria-labelledby="about-title">
+    <form method="dialog">
+      <div class="about-head">
+        <img src="/brand/lse-logo-16.png" width="16" height="16" alt="LSE Group">
+        <div>
+          <h2 id="about-title">lumanet</h2>
+          <div id="about-version" class="muted"></div>
+        </div>
+      </div>
+      <p id="about-tagline"></p>
+      <dl class="about-list">
+        <dt>Copyright</dt><dd id="about-copyright"></dd>
+        <dt>Website</dt><dd><a id="about-url" target="_blank" rel="noopener noreferrer"></a></dd>
+        <dt>License</dt><dd id="about-license"></dd>
+      </dl>
+      <p class="muted small">Open source. Your mail, calendar and contacts stay in plain files in your own home folder.</p>
+      <div class="dlg-actions"><button class="tool-btn primary" value="close" autofocus>Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-help" aria-labelledby="help-title" class="wide">
+    <form method="dialog">
+      <h2 id="help-title">Help</h2>
+      <div class="help-body">
+        <h3>Getting started</h3>
+        <p>Use the three icons at the top left to switch between <b>Mail</b>, <b>Calendar</b> and <b>Address book</b>.
+          Add your account under <b>Tools &rarr; Accounts&hellip; &rarr; Add account&hellip;</b> (ask your administrator for the mail server name; the calendar and contacts address is optional), press <b>Test connection</b>, <b>Save</b>, then <b>File &rarr; Sync all accounts</b> (F5).</p>
+
+        <h3>Writing mail</h3>
+        <p>Use <b>Write</b>, or <b>Reply</b>, <b>Reply all</b> and <b>Forward</b> on a message (also in the <b>Message</b> menu). Mail goes out through your account&rsquo;s outgoing server and a copy is saved in your Sent folder on the server. Messages are plain text; use <b>Attach files&hellip;</b> to add files (up to 20 MB). Click an attachment on a received message to save it.</p>
+        <p>Opening a message marks it read. <b>Delete</b> (or the Delete key) moves it to the Trash, <b>Archive</b> to your Archive folder; deleting from the Trash removes it for good after asking. Read, star, delete and archive changes happen on screen at once and are sent to the server a few seconds later and whenever you sync; the status bar shows how many are still waiting. In the To, Cc and Bcc fields, suggestions come from your address book and from people who wrote to you.</p>
+
+        <h3>Searching mail</h3>
+        <p>The search box looks through <b>all accounts and folders</b> by default. Narrow it with these words, and combine them freely:</p>
+        <table class="help-table">
+          <tr><td><code>domain:example.com</code></td><td>sender is at example.com or any of its subdomains</td></tr>
+          <tr><td><code>from:alex</code></td><td>sender name or address contains &ldquo;alex&rdquo;</td></tr>
+          <tr><td><code>to:priya</code></td><td>recipient contains &ldquo;priya&rdquo;</td></tr>
+          <tr><td><code>subject:"contract"</code></td><td>subject contains the phrase</td></tr>
+          <tr><td><code>folder:Archive</code> <code>account:store</code></td><td>limit to a folder or an account</td></tr>
+          <tr><td>any other words</td><td>full-text search in subject, sender and recipients</td></tr>
+        </table>
+
+        <h3>Keyboard shortcuts</h3>
+        <table class="help-table">
+          <tr><td><kbd>F5</kbd></td><td>Sync all accounts</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find in mail</td></tr>
+          <tr><td><kbd>Alt</kbd>+<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Mail, Calendar, Address book</td></tr>
+          <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd></td><td>Previous / next message or contact</td></tr>
+          <tr><td><kbd>Del</kbd></td><td>Delete the selected message (to the Trash)</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Send the message you are writing</td></tr>
+          <tr><td><kbd>F1</kbd></td><td>This help</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>Close menu or dialog, clear search</td></tr>
+        </table>
+
+        <h3>Your data</h3>
+        <p>Everything is stored in your home folder under <code>~/.lumanet/&lt;account&gt;/</code>: mail as <code>mbox</code> files in <code>email/</code>, contacts as <code>.vcf</code> in <code>addressbook/</code>, events as <code>.ics</code> in <code>calendar/</code>. The search index (<code>index.db</code>) can be rebuilt at any time with <b>File &rarr; Rebuild search index</b>.</p>
+
+        <h3>Privacy and safety</h3>
+        <p>Remote images in mail are blocked, so senders cannot track when you read a message. If a server rejects your password, lumanet stops trying for that account to avoid locking it, and never tests the same rejected password twice. Fix it under <b>Tools &rarr; Accounts</b>.</p>
+
+        <h3>Themes</h3>
+        <p>Choose a color theme under <b>View &rarr; Theme</b>. Themes are small JSON files; put your own in <code>~/.lumanet/plugins/&lt;id&gt;/</code> (see <code>lumanet theme validate</code>).</p>
+      </div>
+      <div class="dlg-actions"><button class="tool-btn primary" value="close" autofocus>Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-accounts" aria-labelledby="acc-title" class="wide">
+    <form method="dialog">
+      <h2 id="acc-title">Accounts</h2>
+      <div id="accounts-body"></div>
+      <div class="dlg-actions">
+        <button type="button" id="acc-add" class="tool-btn">Add account…</button>
+        <span class="spacer"></span>
+        <button class="tool-btn primary" value="close" autofocus>Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-account-form" aria-labelledby="accf-title" class="wide">
+    <form id="acc-form" method="dialog" autocomplete="off" novalidate>
+      <h2 id="accf-title">Add account</h2>
+      <div class="form-grid">
+        <label for="accf-name">Account name</label>
+        <input id="accf-name" maxlength="40" placeholder="e.g. work (a short name, used for the folder)">
+        <label for="accf-display">Your name</label>
+        <input id="accf-display" placeholder="shown to the people you write to, e.g. Ana Müller">
+        <label for="accf-email">Email address</label>
+        <input id="accf-email" type="email" placeholder="you@example.org">
+        <label for="accf-user">User name</label>
+        <input id="accf-user" placeholder="usually your email address (leave empty to use it)">
+        <label for="accf-pass">Password</label>
+        <input id="accf-pass" type="password" autocomplete="new-password">
+        <label for="accf-host">Mail server (IMAP)</label>
+        <div class="inline"><input id="accf-host" placeholder="mail.example.org"><input id="accf-port" class="port" inputmode="numeric" placeholder="993" aria-label="IMAP port"></div>
+        <label for="accf-smtphost">Outgoing server (SMTP)</label>
+        <div class="inline"><input id="accf-smtphost" placeholder="same as the mail server"><input id="accf-smtpport" class="port" inputmode="numeric" placeholder="465" aria-label="SMTP port"></div>
+        <label for="accf-dav">Calendar &amp; contacts</label>
+        <input id="accf-dav" placeholder="https://mail.example.org/radicale/  (optional)">
+      </div>
+      <p id="accf-note" class="muted small"></p>
+      <div id="accf-result" role="status" aria-live="polite"></div>
+      <div class="dlg-actions">
+        <button type="button" id="accf-test" class="tool-btn">Test connection</button>
+        <span class="spacer"></span>
+        <button type="button" id="accf-cancel" class="tool-btn">Cancel</button>
+        <button type="button" id="accf-save" class="tool-btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-compose" aria-labelledby="comp-title" class="wide compose">
+    <form id="comp-form" method="dialog" autocomplete="off" novalidate>
+      <h2 id="comp-title">New message</h2>
+      <div class="form-grid compact">
+        <label for="comp-from">From</label>
+        <select id="comp-from"></select>
+        <label for="comp-to">To</label>
+        <div class="inline"><input id="comp-to" placeholder="name@example.org, another@example.org"><button type="button" id="comp-more" class="tool-btn" title="Add Cc and Bcc">Cc / Bcc</button></div>
+        <label for="comp-cc" class="opt" hidden>Cc</label>
+        <input id="comp-cc" class="opt" hidden>
+        <label for="comp-bcc" class="opt" hidden>Bcc</label>
+        <input id="comp-bcc" class="opt" hidden>
+        <label for="comp-subject">Subject</label>
+        <input id="comp-subject">
+      </div>
+      <textarea id="comp-body" rows="14" aria-label="Message text"></textarea>
+      <div class="attach-row">
+        <button type="button" id="comp-attach" class="tool-btn">Attach files…</button>
+        <input type="file" id="comp-files" multiple hidden>
+        <span id="comp-files-list" class="chips"></span>
+      </div>
+      <div id="comp-result" role="status" aria-live="polite"></div>
+      <div class="dlg-actions">
+        <span class="muted small">Plain text, up to 20 MB of attachments. Ctrl+Enter sends.</span>
+        <span class="spacer"></span>
+        <button type="button" id="comp-discard" class="tool-btn">Discard</button>
+        <button type="button" id="comp-send" class="tool-btn primary">Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">Exit lumanet?</h2>
+      <p id="confirm-text">This stops the local lumanet server. Your data stays where it is.</p>
+      <div class="dlg-actions">
+        <button class="tool-btn" value="cancel">Cancel</button>
+        <button id="confirm-ok" class="tool-btn primary" value="ok" autofocus>Exit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="suggest" role="listbox" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

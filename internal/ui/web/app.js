@@ -1,0 +1,1163 @@
+// SPDX-License-Identifier: Apache-2.0
+'use strict';
+
+/* ---------- helpers ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+// h() builds DOM nodes. Text always goes through textContent, never innerHTML.
+function h(tag, attrs = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
+    else if (k === 'style') for (const [p, val] of Object.entries(v)) node.style.setProperty(p, val);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null) node.append(kid);
+  return node;
+}
+
+const api = {
+  async get(path) {
+    const r = await fetch(path, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).error) || r.statusText);
+    return r.json();
+  },
+  async post(path, body) {
+    const r = await fetch(path, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'lumanet', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      const err = new Error(body.error || r.statusText);
+      err.data = body;
+      throw err;
+    }
+    return r.status === 204 ? null : r.json();
+  },
+};
+
+const store = {
+  get(k, d) { try { return localStorage.getItem('lumanet.' + k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('lumanet.' + k, v); } catch { /* private mode */ } },
+};
+
+function unescapeName(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+function fmtSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const fmtTime = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function fmtListDate(iso) {
+  const d = new Date(iso), now = new Date();
+  if (startOfDay(d).getTime() === startOfDay(now).getTime()) return fmtTime(d);
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString();
+}
+
+/* ---------- state ---------- */
+const state = {
+  info: null, themes: [], theme: '', accounts: [], folders: [], calendars: [], books: [], demo: false,
+  view: 'mail',
+  sel: { kind: 'all' },
+  expanded: new Set(),
+  mail: { items: [], more: false, selected: null, gen: 0 },
+  cal: { mode: store.get('calMode', 'month'), cursor: startOfDay(new Date()), gen: 0 },
+  contacts: { items: [], selected: null, book: null, gen: 0 },
+  job: null,
+};
+
+function setStatus(text, isError) {
+  const el = $('#status-left');
+  el.textContent = text;
+  el.style.color = isError ? 'var(--lm-danger)' : '';
+}
+
+/* ---------- menus ---------- */
+const layouts = [
+  ['classic', 'Classic: list above message'],
+  ['wide', 'Wide: list beside message'],
+  ['list', 'List only'],
+];
+
+const menusLeft = [
+  { label: 'File', items: () => [
+    { label: 'Sync all accounts', key: 'F5', run: syncAll },
+    { label: 'Rebuild search index', run: reindex },
+    '-',
+    { label: 'Exit…', run: confirmExit },
+  ] },
+  { label: 'Edit', items: () => [
+    { label: 'Find in mail', key: 'Ctrl+F', run: focusSearch },
+    { label: 'Clear search', key: 'Esc', run: clearSearch },
+  ] },
+  { label: 'View', items: () => [
+    { label: 'Mail', key: 'Alt+1', checked: state.view === 'mail', run: () => setView('mail') },
+    { label: 'Calendar', key: 'Alt+2', checked: state.view === 'calendar', run: () => setView('calendar') },
+    { label: 'Address book', key: 'Alt+3', checked: state.view === 'contacts', run: () => setView('contacts') },
+    '-',
+    { label: 'Mail layout', submenu: layouts.map(([id, label]) => ({
+      label, checked: currentLayout() === id, run: () => setLayout(id),
+    })) },
+    { label: 'Theme', submenu: state.themes.map((t) => ({
+      label: t.name, checked: t.id === state.theme, run: () => setTheme(t.id),
+    })) },
+  ] },
+  { label: 'Message', items: () => {
+    const has = !!state.mail.current, cur = state.mail.current;
+    return [
+      { label: 'New message', run: () => openCompose({}) },
+      '-',
+      { label: 'Reply', disabled: !has, run: () => replyTo('reply') },
+      { label: 'Reply all', disabled: !has, run: () => replyTo('all') },
+      { label: 'Forward', disabled: !has, run: () => replyTo('forward') },
+      '-',
+      { label: cur && cur.unread ? 'Mark as read' : 'Mark as unread', disabled: !has, run: () => toggleSeen() },
+      { label: cur && cur.flagged ? 'Remove star' : 'Add star', disabled: !has, run: () => toggleStar() },
+      '-',
+      { label: 'Archive', disabled: !has, run: () => moveMessage('archive') },
+      { label: 'Delete', key: 'Del', disabled: !has, run: () => moveMessage('trash') },
+    ];
+  } },
+  { label: 'Tools', items: () => [
+    { label: 'Accounts…', run: showAccounts },
+  ] },
+];
+const menuHelp = { label: 'Help', items: () => [
+  { label: 'Help', key: 'F1', run: () => $('#dlg-help').showModal() },
+  '-',
+  { label: 'About lumanet', run: showAbout },
+] };
+
+let openMenu = null; // { btn, panel }
+
+function closeMenu(refocus) {
+  if (!openMenu) return;
+  openMenu.btn.setAttribute('aria-expanded', 'false');
+  openMenu.panel.remove();
+  if (refocus) openMenu.btn.focus();
+  openMenu = null;
+}
+
+function renderPanel(items, extraClass) {
+  const panel = h('div', { class: 'menu ' + (extraClass || ''), role: 'menu' });
+  for (const it of items) {
+    if (it === '-') { panel.append(h('div', { class: 'menu-sep', role: 'separator' })); continue; }
+    const btn = h('button', {
+      class: 'menu-item', role: it.checked !== undefined ? 'menuitemradio' : 'menuitem', type: 'button',
+      disabled: it.disabled, 'aria-checked': it.checked === undefined ? false : String(it.checked),
+    },
+      h('span', { text: it.checked ? '✓' : '' }),
+      h('span', { text: it.label }),
+      h('span', { class: 'key', text: it.submenu ? '▸' : (it.key || '') }));
+    if (it.submenu) {
+      btn.setAttribute('aria-haspopup', 'true');
+      const openSub = () => {
+        $$('.menu.sub', panel).forEach((s) => s.remove());
+        $$('.menu-item.open', panel).forEach((b) => b.classList.remove('open'));
+        btn.classList.add('open');
+        btn.append(renderPanel(it.submenu, 'sub'));
+      };
+      btn.addEventListener('mouseenter', openSub);
+      btn.addEventListener('click', (e) => { e.stopPropagation(); openSub(); $('.menu-item', btn)?.focus(); });
+      btn.dataset.sub = '1';
+      btn._openSub = openSub;
+    } else {
+      btn.addEventListener('mouseenter', () => {
+        $$('.menu.sub', panel).forEach((s) => s.remove());
+        $$('.menu-item.open', panel).forEach((b) => b.classList.remove('open'));
+      });
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu(false);
+        it.run && it.run();
+      });
+    }
+    panel.append(btn);
+  }
+  return panel;
+}
+
+function openTop(btn, def, right) {
+  closeMenu(false);
+  const panel = renderPanel(def.items(), right ? 'right' : '');
+  btn.parentElement.append(panel);
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { btn, panel };
+}
+
+function topButtons() { return $$('.menu-btn'); }
+
+function buildMenubar(bar, defs, right) {
+  for (const def of defs) {
+    const wrap = h('div', { class: 'menu-wrap' });
+    const btn = h('button', { class: 'menu-btn', role: 'menuitem', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', text: def.label });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (openMenu && openMenu.btn === btn) closeMenu(false); else openTop(btn, def, right);
+    });
+    btn.addEventListener('mouseenter', () => { if (openMenu && openMenu.btn !== btn) openTop(btn, def, right); });
+    btn.addEventListener('keydown', (e) => {
+      const all = topButtons(), i = all.indexOf(btn);
+      if (e.key === 'ArrowRight') { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+      else if (['ArrowDown', 'Enter', ' '].includes(e.key)) {
+        e.preventDefault();
+        openTop(btn, def, right);
+        $('.menu-item:not([disabled])', openMenu.panel)?.focus();
+      }
+    });
+    wrap.append(btn);
+    bar.append(wrap);
+    btn._def = def; btn._right = right;
+  }
+}
+
+// Keyboard handling inside open menus.
+document.addEventListener('keydown', (e) => {
+  if (!openMenu || !openMenu.panel.contains(document.activeElement)) return;
+  const cur = document.activeElement;
+  const panel = cur.closest('.menu');
+  const items = $$(':scope > .menu-item:not([disabled])', panel);
+  const i = items.indexOf(cur);
+  if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+  else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+  else if (e.key === 'End') { e.preventDefault(); items[items.length - 1]?.focus(); }
+  else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    if (cur.dataset.sub) { cur._openSub(); $('.menu.sub .menu-item:not([disabled])', cur)?.focus(); }
+    else {
+      const all = topButtons(), at = all.indexOf(openMenu.btn), next = all[(at + 1) % all.length];
+      openTop(next, next._def, next._right); $('.menu-item:not([disabled])', openMenu.panel)?.focus();
+    }
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    if (panel.classList.contains('sub')) { const parent = panel.parentElement; panel.remove(); parent.classList.remove('open'); parent.focus(); }
+    else {
+      const all = topButtons(), at = all.indexOf(openMenu.btn), prev = all[(at - 1 + all.length) % all.length];
+      openTop(prev, prev._def, prev._right); $('.menu-item:not([disabled])', openMenu.panel)?.focus();
+    }
+  } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+}, true);
+
+document.addEventListener('click', () => closeMenu(false));
+window.addEventListener('blur', () => closeMenu(false));
+
+/* ---------- layout, theme, views ---------- */
+function currentLayout() { return $('#mail-panes').dataset.layout; }
+function setLayout(id) { $('#mail-panes').dataset.layout = id; store.set('layout', id); }
+
+async function setTheme(id) {
+  try {
+    await api.post('/api/theme', { id });
+    state.theme = id;
+    $('#theme-css').href = '/theme.css?v=' + Date.now();
+  } catch (e) { setStatus(e.message, true); }
+}
+
+function setView(v) {
+  state.view = v;
+  store.set('view', v);
+  for (const name of ['mail', 'calendar', 'contacts']) $('#view-' + name).hidden = name !== v;
+  $$('.space-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+  if (v === 'calendar') renderCalendar();
+  if (v === 'contacts') loadContacts();
+  updateStatusRight();
+}
+
+function updateStatusRight() {
+  const parts = [];
+  if (state.demo) parts.push('DEMO DATA');
+  if (state.pending) parts.push(`${state.pending} change${state.pending === 1 ? '' : 's'} waiting to sync`);
+  if (state.view === 'mail') parts.push(`${state.mail.items.length}${state.mail.more ? '+' : ''} messages`);
+  if (state.view === 'contacts') parts.push(`${state.contacts.items.length} contacts`);
+  $('#status-right').textContent = parts.join('   ·   ');
+}
+
+/* ---------- state refresh ---------- */
+async function refreshState() {
+  const s = await api.get('/api/state');
+  state.info = s.version; state.themes = s.themes; state.theme = s.theme; state.accounts = s.accounts;
+  state.folders = s.folders; state.calendars = s.calendars; state.books = s.books; state.demo = s.demo; state.pending = s.pending || 0;
+  renderFolders();
+  renderBooks();
+  updateStatusRight();
+}
+
+/* ---------- mail: folder tree ---------- */
+function buildTree(folders) {
+  const root = { children: new Map(), unread: 0 };
+  for (const f of folders) {
+    let node = root;
+    const parts = f.path.replace(/\.mbox$/, '').split('/').map(unescapeName);
+    const trail = [root];
+    for (const p of parts) {
+      if (!node.children.has(p)) node.children.set(p, { name: p, children: new Map(), folder: null, unread: 0, key: '' });
+      node = node.children.get(p);
+      trail.push(node);
+    }
+    node.folder = f;
+    for (const t of trail) t.unread += f.unread;
+  }
+  return root;
+}
+
+function selectFolder(sel) {
+  state.sel = sel;
+  state.mail.selected = null;
+  state.mail.current = null;
+  showPlaceholder();
+  renderFolders();
+  loadMessages(false);
+}
+
+function sameSel(a, b) { return a.kind === b.kind && a.account === b.account && a.folder === b.folder; }
+
+function treeRow({ label, unread, depth, selected, twisty, onClick, onTwisty, cls }) {
+  return h('div', {
+    class: `tree-row ${cls || ''} ${selected ? 'selected' : ''} ${unread ? 'has-unread' : ''}`,
+    style: { 'padding-left': 6 + depth * 14 + 'px' }, role: 'treeitem', on: { click: onClick },
+  },
+    h('span', { class: 'twisty', text: twisty || '', on: { click: (e) => { if (onTwisty) { e.stopPropagation(); onTwisty(); } } } }),
+    h('span', { class: 'name', text: label, title: label }),
+    unread ? h('span', { class: 'badge', text: String(unread) }) : null);
+}
+
+function renderFolders() {
+  const box = $('#folders');
+  const total = state.folders.reduce((n, f) => n + f.unread, 0);
+  const tree = h('div', { class: 'tree', role: 'tree' });
+  tree.append(treeRow({
+    label: 'All mail (all accounts)', unread: total, depth: 0, selected: sameSel(state.sel, { kind: 'all' }),
+    onClick: () => selectFolder({ kind: 'all' }),
+  }));
+  for (const acc of state.accounts) {
+    const mine = state.folders.filter((f) => f.account === acc.name);
+    const node = buildTree(mine);
+    const key = 'a:' + acc.name;
+    const open = !state.expanded.has('-' + key);
+    tree.append(treeRow({
+      label: acc.email + (acc.blocked ? '  (login blocked)' : ''), unread: node.unread, depth: 0, cls: 'account',
+      selected: sameSel(state.sel, { kind: 'account', account: acc.name }), twisty: mine.length ? (open ? '▾' : '▸') : '',
+      onClick: () => selectFolder({ kind: 'account', account: acc.name }),
+      onTwisty: () => { open ? state.expanded.add('-' + key) : state.expanded.delete('-' + key); renderFolders(); },
+    }));
+    if (!open) continue;
+    const walk = (n, depth, path) => {
+      for (const child of [...n.children.values()].sort((a, b) => sortFolder(a.name, b.name))) {
+        const k = key + '/' + path + child.name;
+        const kids = child.children.size > 0;
+        const collapsed = state.expanded.has('-' + k);
+        tree.append(treeRow({
+          label: child.name, unread: child.unread, depth, twisty: kids ? (collapsed ? '▸' : '▾') : '',
+          selected: !!child.folder && sameSel(state.sel, { kind: 'folder', account: acc.name, folder: child.folder.name }),
+          onClick: () => child.folder
+            ? selectFolder({ kind: 'folder', account: acc.name, folder: child.folder.name })
+            : (collapsed ? state.expanded.delete('-' + k) : state.expanded.add('-' + k), renderFolders()),
+          onTwisty: () => { collapsed ? state.expanded.delete('-' + k) : state.expanded.add('-' + k); renderFolders(); },
+        }));
+        if (kids && !collapsed) walk(child, depth + 1, path + child.name + '/');
+      }
+    };
+    walk(node, 1, '');
+  }
+  box.replaceChildren(tree);
+}
+
+const folderOrder = ['inbox', 'drafts', 'sent', 'archive', 'spam', 'junk', 'trash'];
+function sortFolder(a, b) {
+  const ia = folderOrder.indexOf(a.toLowerCase()), ib = folderOrder.indexOf(b.toLowerCase());
+  if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  return a.localeCompare(b, undefined, { sensitivity: 'base' });
+}
+
+/* ---------- mail: list ---------- */
+function mailParams(offset) {
+  const q = $('#mail-search').value.trim(), sel = state.sel, p = new URLSearchParams();
+  if (q) {
+    p.set('q', q);
+    const scope = $('#mail-scope').value;
+    if (scope === 'account' && sel.account) p.set('account', sel.account);
+    if (scope === 'folder' && sel.kind === 'folder') { p.set('account', sel.account); p.set('folder', sel.folder); }
+  } else {
+    if (sel.account) p.set('account', sel.account);
+    if (sel.kind === 'folder') p.set('folder', sel.folder);
+  }
+  p.set('limit', '100');
+  p.set('offset', String(offset));
+  return p;
+}
+
+async function loadMessages(append) {
+  const m = state.mail, gen = ++m.gen;
+  try {
+    const r = await api.get('/api/messages?' + mailParams(append ? m.items.length : 0));
+    if (gen !== m.gen) return;
+    m.items = append ? m.items.concat(r.messages) : r.messages;
+    m.more = r.more;
+  } catch (e) {
+    if (gen !== m.gen) return;
+    m.items = []; m.more = false;
+    setStatus(e.message, true);
+  }
+  renderList();
+  updateStatusRight();
+}
+
+function renderList() {
+  const box = $('#message-list'), m = state.mail;
+  if (m.items.length === 0) {
+    const hasMail = state.folders.length > 0;
+    box.replaceChildren(h('div', { class: 'empty' },
+      hasMail
+        ? [h('h3', { text: $('#mail-search').value.trim() ? 'No matching messages' : 'This folder is empty' }),
+           h('div', { text: $('#mail-search').value.trim() ? 'Try fewer words, or set the scope to “Everywhere”.' : 'Nothing to show here.' })]
+        : state.accounts.length === 0
+          ? [h('h3', { text: 'No accounts yet' }), h('div', { text: 'Add an account with “lumanet account add” (see Help), then press F5 to sync.' })]
+          : [h('h3', { text: 'No mail downloaded yet' }), h('div', { text: 'Choose File → Sync all accounts (F5).' })]));
+    return;
+  }
+  const searching = $('#mail-search').value.trim() !== '' || state.sel.kind !== 'folder';
+  const frag = document.createDocumentFragment();
+  for (const it of m.items) {
+    const row = h('div', {
+      class: `row ${it.unread ? 'unread' : ''} ${m.selected === it.id ? 'selected' : ''}`, role: 'option',
+      'data-id': it.id, 'aria-selected': String(m.selected === it.id), on: { click: () => selectMessage(it.id) },
+    },
+      h('span', { class: 'flag', text: it.flagged ? '★' : '' }),
+      h('span', { text: it.from, title: it.fromAddr }),
+      h('span', { title: it.subject }, it.subject || '(no subject)',
+        searching ? h('span', { class: 'where', text: `${it.account} · ${it.folder}` }) : null),
+      h('span', { class: 'date', text: fmtListDate(it.date), title: new Date(it.date).toLocaleString() }));
+    frag.append(row);
+  }
+  if (m.more) frag.append(h('div', { class: 'more' }, h('button', { class: 'tool-btn', text: 'Load more', on: { click: () => loadMessages(true) } })));
+  box.replaceChildren(frag);
+}
+
+function selectMessage(id, scroll) {
+  state.mail.selected = id;
+  $$('#message-list .row').forEach((r) => {
+    const on = Number(r.dataset.id) === id;
+    r.classList.toggle('selected', on);
+    r.setAttribute('aria-selected', String(on));
+    if (on && scroll) r.scrollIntoView({ block: 'nearest' });
+  });
+  showMessage(id);
+}
+
+$('#message-list').addEventListener('keydown', (e) => {
+  const items = state.mail.items;
+  if (!items.length) return;
+  const i = items.findIndex((x) => x.id === state.mail.selected);
+  let n = null;
+  if (e.key === 'ArrowDown') n = Math.min(items.length - 1, i + 1);
+  else if (e.key === 'ArrowUp') n = Math.max(0, i < 0 ? 0 : i - 1);
+  else if (e.key === 'Home') n = 0;
+  else if (e.key === 'End') n = items.length - 1;
+  else if (e.key === 'Delete' && state.mail.selected !== null) { e.preventDefault(); moveMessage('trash'); return; }
+  if (n !== null) { e.preventDefault(); selectMessage(items[n].id, true); }
+});
+
+/* ---------- mail: reading pane ---------- */
+function showPlaceholder() {
+  $('#message-pane').replaceChildren(h('div', { class: 'empty placeholder' }, h('div', { text: 'Select a message to read it.' })));
+}
+
+async function showMessage(id) {
+  const pane = $('#message-pane');
+  try {
+    const msg = await api.get('/api/messages/' + id);
+    if (state.mail.selected !== id) return;
+    const meta = h('dl', { class: 'msg-meta' },
+      h('dt', { text: 'From' }), h('dd', { text: msg.from }),
+      h('dt', { text: 'To' }), h('dd', { text: msg.to }),
+      msg.cc ? [h('dt', { text: 'Cc' }), h('dd', { text: msg.cc })] : null,
+      h('dt', { text: 'Date' }), h('dd', { text: msg.date ? new Date(msg.date).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) : '' }),
+      h('dt', { text: 'In' }), h('dd', { text: `${msg.account} · ${msg.folder}` }));
+    const item = state.mail.items.find((x) => x.id === id);
+    state.mail.current = { id, account: msg.account, unread: item ? item.unread : false, flagged: item ? item.flagged : false };
+    const actions = h('div', { class: 'msg-actions' },
+      h('button', { class: 'tool-btn', type: 'button', text: 'Reply', on: { click: () => replyTo('reply') } }),
+      h('button', { class: 'tool-btn', type: 'button', text: 'Reply all', on: { click: () => replyTo('all') } }),
+      h('button', { class: 'tool-btn', type: 'button', text: 'Forward', on: { click: () => replyTo('forward') } }),
+      h('button', { id: 'btn-star', class: 'tool-btn' + (state.mail.current.flagged ? ' on' : ''), type: 'button', title: 'Star', text: state.mail.current.flagged ? '★ Starred' : '☆ Star', on: { click: () => toggleStar() } }),
+      h('button', { class: 'tool-btn', type: 'button', text: 'Mark unread', on: { click: () => setFlags(id, { seen: false }) } }),
+      h('button', { class: 'tool-btn', type: 'button', text: 'Archive', on: { click: () => moveMessage('archive') } }),
+      h('button', { class: 'tool-btn danger', type: 'button', text: 'Delete', on: { click: () => moveMessage('trash') } }));
+    const head = h('div', { class: 'msg-head' }, actions, h('h2', { text: msg.subject || '(no subject)' }), meta,
+      msg.attachments.length ? h('div', { class: 'chips' }, msg.attachments.map((a, i) => h('a', { class: 'chip', href: `/api/messages/${id}/attachments/${i}`, download: a.name, title: `Save ${a.name}`, text: `📎 ${a.name} (${fmtSize(a.size)})` }))) : null);
+    const body = h('div', { class: 'msg-body' });
+    if (msg.frame) {
+      const frame = h('iframe', { sandbox: 'allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', title: 'Message content' });
+      frame.srcdoc = msg.frame;
+      body.append(frame);
+    } else {
+      body.append(h('pre', { text: msg.text }));
+    }
+    pane.replaceChildren(head,
+      msg.remoteContent ? h('div', { class: 'notice', text: 'Remote images were blocked to protect your privacy.' }) : null, body);
+    if (item && item.unread) setFlags(id, { seen: true });
+  } catch (e) {
+    pane.replaceChildren(h('div', { class: 'empty' }, h('h3', { text: 'Cannot show this message' }), h('div', { text: e.message })));
+  }
+}
+
+/* ---------- flags: read / star ---------- */
+let flagSyncTimer = null;
+function scheduleFlagSync(account) {
+  if (state.demo) return;
+  clearTimeout(flagSyncTimer);
+  flagSyncTimer = setTimeout(async () => {
+    try { await api.post('/api/sync?account=' + encodeURIComponent(account)); pollJob(); } catch { /* a job is already running, it will pick the changes up next time */ }
+  }, 10000);
+}
+
+async function setFlags(id, patch) {
+  try {
+    const r = await api.post(`/api/messages/${id}/flags`, patch);
+    const it = state.mail.items.find((x) => x.id === id);
+    if (it) { it.unread = r.unread; it.flagged = r.flagged; }
+    if (state.mail.current && state.mail.current.id === id) {
+      state.mail.current.unread = r.unread; state.mail.current.flagged = r.flagged;
+      const star = $('#btn-star');
+      if (star) { star.textContent = r.flagged ? '★ Starred' : '☆ Star'; star.classList.toggle('on', r.flagged); }
+    }
+    $$('#message-list .row').forEach((row) => {
+      if (Number(row.dataset.id) !== id) return;
+      row.classList.toggle('unread', r.unread);
+      row.querySelector('.flag').textContent = r.flagged ? '★' : '';
+    });
+    const acct = it ? it.account : state.mail.current?.account;
+    if (acct) scheduleFlagSync(acct);
+    refreshState();
+  } catch (e) { setStatus(e.message, true); }
+}
+function toggleSeen() { const c = state.mail.current; if (c) setFlags(c.id, { seen: c.unread }); }
+function toggleStar() { const c = state.mail.current; if (c) setFlags(c.id, { flagged: !c.flagged }); }
+
+/* ---------- delete / archive ---------- */
+function removeFromList(id) {
+  const items = state.mail.items, i = items.findIndex((x) => x.id === id);
+  if (i < 0) return;
+  items.splice(i, 1);
+  renderList();
+  const next = items[Math.min(i, items.length - 1)];
+  if (next) selectMessage(next.id, true);
+  else { state.mail.selected = null; state.mail.current = null; showPlaceholder(); }
+  updateStatusRight();
+}
+
+async function moveMessage(to, confirmPurge) {
+  const c = state.mail.current;
+  if (!c) return;
+  try {
+    const r = await api.post(`/api/messages/${c.id}/move`, { to, confirmPurge: !!confirmPurge });
+    removeFromList(c.id);
+    scheduleFlagSync(r.account);
+    await refreshState();
+    setStatus(r.action === 'purge' ? 'Message deleted permanently.' : r.action === 'archive' ? `Archived to “${r.dest}”.` : `Moved to “${r.dest}”.`);
+  } catch (e) {
+    if (e.data && e.data.needsConfirm) {
+      if (await askConfirm('Delete permanently?', 'This message is already in the Trash. It will be removed from the server and cannot be restored.', 'Delete permanently')) moveMessage(to, true);
+      return;
+    }
+    setStatus(e.message, true);
+  }
+}
+
+/* ---------- composer ---------- */
+
+/* ---------- address suggestions in To / Cc / Bcc ---------- */
+const suggest = { items: [], active: -1, input: null, gen: 0, timer: null };
+
+function lastToken(v) { const i = v.lastIndexOf(','); return { head: v.slice(0, i + 1), token: v.slice(i + 1).trim() }; }
+function formatAddr(s) {
+  const name = (s.name || '').trim();
+  if (!name) return s.email;
+  return (/^[\w .'-]+$/.test(name) ? name : `"${name.replace(/(["\\])/g, '\\$1')}"`) + ` <${s.email}>`;
+}
+
+function hideSuggest() { suggest.items = []; suggest.active = -1; $('#suggest').hidden = true; }
+
+function renderSuggest() {
+  const box = $('#suggest');
+  if (!suggest.items.length || !suggest.input) { hideSuggest(); return; }
+  const r = suggest.input.getBoundingClientRect();
+  box.style.left = r.left + 'px';
+  box.style.top = r.bottom + 2 + 'px';
+  box.replaceChildren(...suggest.items.map((s, i) => h('div', {
+    class: 'opt' + (i === suggest.active ? ' active' : ''), role: 'option',
+    on: { mousedown: (e) => { e.preventDefault(); acceptSuggestion(i); } },
+  }, h('span', { text: s.name ? `${s.name}  <${s.email}>` : s.email }), h('span', { class: 'src', text: s.source === 'contact' ? 'contact' : 'mail' }))));
+  box.hidden = false;
+}
+
+function acceptSuggestion(i) {
+  const s = suggest.items[i], input = suggest.input;
+  if (!s || !input) return;
+  const { head } = lastToken(input.value);
+  input.value = (head ? head + ' ' : '') + formatAddr(s) + ', ';
+  comp.dirty = true;
+  hideSuggest();
+  input.focus();
+}
+
+async function fetchSuggestions(input) {
+  const { token } = lastToken(input.value), gen = ++suggest.gen;
+  if (token.length < 2) { hideSuggest(); return; }
+  try {
+    const r = await api.get('/api/addresses?q=' + encodeURIComponent(token));
+    if (gen !== suggest.gen || document.activeElement !== input) return;
+    suggest.items = r.suggestions; suggest.active = r.suggestions.length ? 0 : -1; suggest.input = input;
+    renderSuggest();
+  } catch { hideSuggest(); }
+}
+
+for (const id of ['to', 'cc', 'bcc']) {
+  const input = $('#comp-' + id);
+  input.addEventListener('input', () => { clearTimeout(suggest.timer); suggest.timer = setTimeout(() => fetchSuggestions(input), 150); });
+  input.addEventListener('blur', () => setTimeout(hideSuggest, 120));
+  input.addEventListener('keydown', (e) => {
+    if ($('#suggest').hidden || !suggest.items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); suggest.active = (suggest.active + 1) % suggest.items.length; renderSuggest(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); suggest.active = (suggest.active - 1 + suggest.items.length) % suggest.items.length; renderSuggest(); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && suggest.active >= 0) { e.preventDefault(); e.stopPropagation(); acceptSuggestion(suggest.active); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hideSuggest(); }
+  }, true);
+}
+
+const comp = { inReplyTo: '', references: [], dirty: false, sending: false, files: [] };
+const MAX_ATTACH = 20 * 1024 * 1024;
+
+function compSet(id, v) { $('#comp-' + id).value = v || ''; }
+function compShowCc(on) { $$('#comp-form .opt').forEach((e) => { e.hidden = !on; }); }
+
+function openCompose(pre) {
+  const from = $('#comp-from');
+  from.replaceChildren(...state.accounts.filter((a) => !a.blocked).map((a) => h('option', { value: a.name, text: a.email })));
+  if (!from.options.length) { setStatus('Add a working account first (Tools → Accounts).', true); return; }
+  from.value = pre.account || state.sel.account || from.options[0].value;
+  if (!from.value) from.value = from.options[0].value;
+  compSet('to', pre.to); compSet('cc', pre.cc); compSet('bcc', ''); compSet('subject', pre.subject); compSet('body', pre.body);
+  compShowCc(!!pre.cc);
+  comp.inReplyTo = pre.inReplyTo || ''; comp.references = pre.references || []; comp.dirty = false; comp.sending = false; comp.files = []; renderFiles();
+  $('#comp-title').textContent = pre.subject ? pre.subject : 'New message';
+  $('#comp-result').replaceChildren();
+  $('#comp-send').disabled = false;
+  $('#dlg-compose').showModal();
+  if (pre.to) { const b = $('#comp-body'); b.focus(); b.setSelectionRange(0, 0); b.scrollTop = 0; } else $('#comp-to').focus();
+}
+
+async function replyTo(mode) {
+  const c = state.mail.current;
+  if (!c) return;
+  try { openCompose(await api.get(`/api/messages/${c.id}/reply?mode=${mode}`)); } catch (e) { setStatus(e.message, true); }
+}
+
+function renderFiles() {
+  const total = comp.files.reduce((n, f) => n + f.size, 0);
+  $('#comp-files-list').replaceChildren(...comp.files.map((f, i) => h('span', { class: 'chip' }, `📎 ${f.name} (${fmtSize(f.size)})`,
+    h('button', { class: 'rm', type: 'button', title: 'Remove', 'aria-label': `Remove ${f.name}`, text: '✕', on: { click: () => { comp.files.splice(i, 1); comp.dirty = true; renderFiles(); } } }))));
+  if (total > MAX_ATTACH) $('#comp-files-list').append(h('span', { class: 'bad', text: `Too large: ${fmtSize(total)} of 20 MB` }));
+}
+
+function toBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+$('#comp-attach').addEventListener('click', () => $('#comp-files').click());
+$('#comp-files').addEventListener('change', (e) => {
+  for (const f of e.target.files) comp.files.push({ name: f.name, size: f.size, file: f });
+  e.target.value = '';
+  comp.dirty = true;
+  renderFiles();
+});
+
+async function sendCompose() {
+  if (comp.sending) return;
+  if (comp.files.reduce((n, f) => n + f.size, 0) > MAX_ATTACH) {
+    $('#comp-result').replaceChildren(h('span', { class: 'bad', text: '✗ The attachments are larger than 20 MB. Remove some.' }));
+    return;
+  }
+  comp.sending = true;
+  $('#comp-send').disabled = true;
+  $('#comp-result').replaceChildren(h('span', { text: 'Sending…' }));
+  try {
+    await api.post('/api/send', {
+      account: $('#comp-from').value, to: $('#comp-to').value, cc: $('#comp-cc').value, bcc: $('#comp-bcc').value,
+      subject: $('#comp-subject').value, body: $('#comp-body').value, inReplyTo: comp.inReplyTo, references: comp.references,
+      attachments: await Promise.all(comp.files.map(async (f) => ({ name: f.name, data: toBase64(await f.file.arrayBuffer()) }))),
+    });
+    comp.dirty = false;
+    $('#dlg-compose').close();
+    setStatus('Message sent. Its copy is being saved to Sent…');
+    pollJob();
+  } catch (e) {
+    $('#comp-result').replaceChildren(h('span', { class: 'bad', text: '✗ ' + e.message }));
+    comp.sending = false;
+    $('#comp-send').disabled = false;
+    refreshState();
+  }
+}
+
+async function discardCompose() {
+  if (comp.dirty && !(await askConfirm('Discard this message?', 'What you wrote will be lost.', 'Discard'))) return;
+  $('#dlg-compose').close();
+}
+
+$('#btn-write').addEventListener('click', () => openCompose({}));
+$('#comp-more').addEventListener('click', () => { compShowCc(true); $('#comp-cc').focus(); });
+$('#comp-send').addEventListener('click', sendCompose);
+$('#comp-discard').addEventListener('click', discardCompose);
+$('#comp-form').addEventListener('input', () => { comp.dirty = true; });
+$('#comp-form').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendCompose(); }
+  else if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+});
+$('#dlg-compose').addEventListener('cancel', (e) => {
+  if (comp.dirty) { e.preventDefault(); discardCompose(); }
+});
+
+/* ---------- search box ---------- */
+let searchTimer = null;
+$('#mail-search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadMessages(false), 250);
+});
+$('#mail-search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { clearTimeout(searchTimer); loadMessages(false); $('#message-list').focus(); }
+});
+$('#mail-scope').addEventListener('change', () => { if ($('#mail-search').value.trim()) loadMessages(false); });
+
+function focusSearch() {
+  setView('mail');
+  const s = $('#mail-search');
+  s.focus();
+  s.select();
+}
+function clearSearch() {
+  const s = $('#mail-search');
+  if (s.value) { s.value = ''; loadMessages(false); }
+}
+
+/* ---------- calendar ---------- */
+function firstDayOfWeek() {
+  try {
+    const loc = new Intl.Locale(navigator.language);
+    const wi = loc.getWeekInfo ? loc.getWeekInfo() : loc.weekInfo;
+    if (wi && wi.firstDay) return wi.firstDay % 7; // 1=Mon..7=Sun -> 0=Sun
+  } catch { /* fall through */ }
+  return 0;
+}
+
+async function fetchEvents(from, to) {
+  const r = await api.get(`/api/calendar?from=${ymd(from)}&to=${ymd(to)}`);
+  return r.events.map((e) => ({ ...e, s: new Date(e.start), e: new Date(e.end) }));
+}
+
+function eventTitle(ev) {
+  const when = ev.allDay ? 'All day' : `${fmtTime(ev.s)} – ${fmtTime(ev.e)}`;
+  return `${ev.summary}\n${when}${ev.location ? '\n' + ev.location : ''}\n${ev.calendar}`;
+}
+
+function evChip(ev, day) {
+  const style = ev.color ? { '--ev': ev.color } : {};
+  return h('button', { class: 'ev', type: 'button', title: eventTitle(ev), style },
+    ev.allDay ? null : h('span', { class: 't', text: fmtTime(ev.s) }), ev.summary);
+}
+
+async function renderCalendar() {
+  const c = state.cal, gen = ++c.gen, body = $('#cal-body');
+  $$('#view-calendar [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode)));
+  try {
+    if (c.mode === 'month') {
+      const first = new Date(c.cursor.getFullYear(), c.cursor.getMonth(), 1);
+      const lead = (first.getDay() - firstDayOfWeek() + 7) % 7;
+      const gridStart = addDays(first, -lead), gridEnd = addDays(gridStart, 42);
+      $('#cal-title').textContent = first.toLocaleDateString([], { month: 'long', year: 'numeric' });
+      const events = await fetchEvents(gridStart, gridEnd);
+      if (gen !== c.gen) return;
+      const byDay = new Map();
+      for (const ev of events) {
+        for (let d = startOfDay(ev.s); d < ev.e || (d.getTime() === startOfDay(ev.s).getTime()); d = addDays(d, 1)) {
+          if (ev.allDay ? d >= ev.e : false) break;
+          if (!ev.allDay && d.getTime() > startOfDay(new Date(ev.e - 1)).getTime() && ev.e > ev.s) break;
+          const k = ymd(d);
+          if (!byDay.has(k)) byDay.set(k, []);
+          byDay.get(k).push(ev);
+        }
+      }
+      const grid = h('div', { class: 'month has-head' });
+      for (let i = 0; i < 7; i++) grid.append(h('div', { class: 'dow', text: addDays(gridStart, i).toLocaleDateString([], { weekday: 'short' }) }));
+      const today = ymd(new Date());
+      for (let i = 0; i < 42; i++) {
+        const d = addDays(gridStart, i), k = ymd(d), evs = byDay.get(k) || [];
+        const cell = h('div', { class: `cell ${d.getMonth() !== first.getMonth() ? 'other' : ''} ${k === today ? 'today' : ''}` },
+          h('span', { class: 'num', text: String(d.getDate()) }));
+        evs.slice(0, 4).forEach((ev) => cell.append(evChip(ev, d)));
+        if (evs.length > 4) cell.append(h('button', { class: 'more-ev', type: 'button', text: `+${evs.length - 4} more`,
+          on: { click: () => { c.mode = 'agenda'; c.cursor = d; store.set('calMode', 'agenda'); renderCalendar(); } } }));
+        grid.append(cell);
+      }
+      body.replaceChildren(grid);
+    } else {
+      const from = startOfDay(c.cursor), to = addDays(from, 30);
+      $('#cal-title').textContent = `${from.toLocaleDateString([], { month: 'short', day: 'numeric' })} – ${addDays(to, -1).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`;
+      const events = await fetchEvents(from, to);
+      if (gen !== c.gen) return;
+      const wrap = h('div', { class: 'agenda' });
+      if (!events.length) wrap.append(h('div', { class: 'empty', text: 'No events in this period.' }));
+      let day = '';
+      for (const ev of events) {
+        const k = ymd(ev.s);
+        if (k !== day) {
+          day = k;
+          wrap.append(h('h3', { class: k === ymd(new Date()) ? 'today' : '', text: ev.s.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }) }));
+        }
+        wrap.append(h('div', { class: 'ev', style: ev.color ? { '--ev': ev.color } : {}, title: eventTitle(ev) },
+          h('span', { class: 't', text: ev.allDay ? 'All day' : `${fmtTime(ev.s)} – ${fmtTime(ev.e)}` }),
+          h('span', { text: ev.summary + (ev.location ? '  ·  ' + ev.location : '') }),
+          h('span', { class: 'muted', text: ev.calendar })));
+      }
+      body.replaceChildren(wrap);
+    }
+  } catch (e) {
+    body.replaceChildren(h('div', { class: 'empty' }, h('h3', { text: 'Cannot load the calendar' }), h('div', { text: e.message })));
+  }
+}
+
+function calStep(dir) {
+  const c = state.cal;
+  c.cursor = c.mode === 'month'
+    ? new Date(c.cursor.getFullYear(), c.cursor.getMonth() + dir, 1)
+    : addDays(c.cursor, dir * 30);
+  renderCalendar();
+}
+$('#cal-prev').addEventListener('click', () => calStep(-1));
+$('#cal-next').addEventListener('click', () => calStep(1));
+$('#cal-today').addEventListener('click', () => { state.cal.cursor = startOfDay(new Date()); renderCalendar(); });
+$$('#view-calendar [data-mode]').forEach((b) => b.addEventListener('click', () => {
+  state.cal.mode = b.dataset.mode; store.set('calMode', b.dataset.mode); renderCalendar();
+}));
+
+/* ---------- address book ---------- */
+function renderBooks() {
+  const box = $('#books');
+  const rows = [h('div', {
+    class: `tree-row ${state.contacts.book === null ? 'selected' : ''}`, on: { click: () => { state.contacts.book = null; renderBooks(); loadContacts(); } },
+  }, h('span', { class: 'twisty' }), h('span', { class: 'name', text: 'All contacts' }))];
+  for (const b of state.books) {
+    const on = state.contacts.book && state.contacts.book.href === b.href && state.contacts.book.account === b.account;
+    rows.push(h('div', { class: `tree-row ${on ? 'selected' : ''}`, on: { click: () => { state.contacts.book = b; renderBooks(); loadContacts(); } } },
+      h('span', { class: 'twisty' }), h('span', { class: 'name', text: `${b.name} (${b.account})`, title: b.href })));
+  }
+  box.replaceChildren(h('div', { class: 'tree' }, rows));
+}
+
+async function loadContacts() {
+  const c = state.contacts, gen = ++c.gen, p = new URLSearchParams();
+  const q = $('#contact-search').value.trim();
+  if (q) p.set('q', q);
+  if (c.book) { p.set('account', c.book.account); p.set('book', c.book.href); }
+  try {
+    const r = await api.get('/api/contacts?' + p);
+    if (gen !== c.gen) return;
+    c.items = r.contacts;
+  } catch (e) { c.items = []; setStatus(e.message, true); }
+  const box = $('#contact-list');
+  if (!c.items.length) {
+    box.replaceChildren(h('div', { class: 'empty' }, h('h3', { text: q ? 'No matching contacts' : 'No contacts yet' }),
+      h('div', { text: q ? '' : 'Contacts appear after the first sync (F5).' })));
+  } else {
+    box.replaceChildren(...c.items.map((it) => h('div', {
+      class: `contact ${c.selected === it.id ? 'selected' : ''}`, role: 'option', 'data-id': it.id, on: { click: () => selectContact(it.id) },
+    }, h('div', { class: 'n', text: it.name || it.emails[0] || '(no name)' }),
+       h('div', { class: 's', text: [it.org, it.emails[0]].filter(Boolean).join('  ·  ') }))));
+  }
+  updateStatusRight();
+}
+
+async function selectContact(id) {
+  state.contacts.selected = id;
+  $$('#contact-list .contact').forEach((r) => r.classList.toggle('selected', Number(r.dataset.id) === id));
+  const pane = $('#contact-pane');
+  try {
+    const c = await api.get('/api/contacts/' + id);
+    if (state.contacts.selected !== id) return;
+    const rows = [];
+    const add = (label, items) => items.forEach((it, i) => {
+      rows.push(h('dt', { text: i === 0 ? label : '' }), h('dd', { text: it.value + (it.type ? `  (${it.type})` : '') }));
+    });
+    add('Email', c.emails); add('Phone', c.phones); add('Web', c.urls);
+    c.addresses.forEach((a, i) => rows.push(h('dt', { text: i === 0 ? 'Address' : '' }), h('dd', { text: a })));
+    if (c.note) rows.push(h('dt', { text: 'Note' }), h('dd', { text: c.note }));
+    pane.replaceChildren(h('div', { class: 'card' },
+      h('div', { class: 'avatar', text: (c.name || '?').trim().charAt(0).toUpperCase() }),
+      h('h2', { text: c.name || '(no name)' }),
+      h('div', { class: 'sub', text: [c.title, c.org].filter(Boolean).join(' · ') }),
+      h('dl', {}, rows)));
+  } catch (e) {
+    pane.replaceChildren(h('div', { class: 'empty' }, h('h3', { text: 'Cannot show this contact' }), h('div', { text: e.message })));
+  }
+}
+
+let contactTimer = null;
+$('#contact-search').addEventListener('input', () => { clearTimeout(contactTimer); contactTimer = setTimeout(loadContacts, 200); });
+$('#contact-list').addEventListener('keydown', (e) => {
+  const items = state.contacts.items;
+  if (!items.length || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  e.preventDefault();
+  const i = items.findIndex((x) => x.id === state.contacts.selected);
+  const n = e.key === 'ArrowDown' ? Math.min(items.length - 1, i + 1) : Math.max(0, i - 1);
+  selectContact(items[n].id);
+  $(`#contact-list [data-id="${items[n].id}"]`)?.scrollIntoView({ block: 'nearest' });
+});
+
+/* ---------- jobs: sync / reindex / exit ---------- */
+async function startJob(path) {
+  try {
+    await api.post(path);
+  } catch (e) { setStatus(e.message, true); return; }
+  pollJob();
+}
+const syncAll = () => startJob('/api/sync');
+const reindex = () => startJob('/api/reindex');
+
+async function pollJob() {
+  try {
+    const j = await api.get('/api/job');
+    const last = j.log[j.log.length - 1] || '';
+    $('#btn-sync').disabled = !!j.running;
+    if (j.running) {
+      setStatus(`${j.running === 'sync' ? 'Syncing' : 'Rebuilding index'}… ${last}`);
+      setTimeout(pollJob, 700);
+    } else {
+      setStatus(last ? `Done. ${j.log.filter((l) => /error|REJECTED|SKIPPED/.test(l)).slice(-1)[0] || ''}` : 'Ready');
+      await refreshState();
+      loadMessages(false);
+      if (state.view === 'calendar') renderCalendar();
+      if (state.view === 'contacts') loadContacts();
+    }
+  } catch (e) { setStatus(e.message, true); }
+}
+$('#btn-sync').addEventListener('click', syncAll);
+
+function askConfirm(title, text, okLabel) {
+  const dlg = $('#dlg-confirm');
+  $('#confirm-title').textContent = title;
+  $('#confirm-text').textContent = text;
+  $('#confirm-ok').textContent = okLabel;
+  dlg.returnValue = '';
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+    dlg.showModal();
+  });
+}
+
+async function confirmExit() {
+  if (!(await askConfirm('Exit lumanet?', 'This stops the local lumanet server. Your data stays where it is.', 'Exit'))) return;
+  try { await api.post('/api/quit'); } catch { /* server is already gone */ }
+  document.body.replaceChildren(h('div', { class: 'empty', style: { margin: '20vh auto', 'max-width': '420px', 'text-align': 'center' } },
+    h('h3', { text: 'lumanet has stopped' }), h('div', { text: 'You can close this tab.' })));
+}
+
+/* ---------- dialogs ---------- */
+function showAbout() {
+  const v = state.info || {};
+  $('#about-title').textContent = v.name || 'lumanet';
+  $('#about-version').textContent = 'Version ' + (v.version || '');
+  $('#about-tagline').textContent = v.tagline || '';
+  $('#about-copyright').textContent = v.copyright || '';
+  const a = $('#about-url');
+  a.textContent = (v.url || '').replace(/^https?:\/\//, '');
+  a.href = v.url || '#';
+  $('#about-license').textContent = v.license || '';
+  $('#dlg-about').showModal();
+}
+
+function showAccounts() {
+  const body = $('#accounts-body');
+  if (!state.accounts.length) {
+    body.replaceChildren(h('p', { class: 'muted', text: state.demo ? 'Demo data: accounts cannot be changed here.' : 'No accounts are set up yet. Choose “Add account…”.' }));
+  } else {
+    body.replaceChildren(h('table', { class: 'acc-table' },
+      h('thead', {}, h('tr', {}, ['Name', 'Address', 'Mail server', 'Calendar & contacts', 'Login', ''].map((t) => h('th', { text: t })))),
+      h('tbody', {}, state.accounts.map((a) => h('tr', {},
+        h('td', { text: a.name }), h('td', { text: a.email }), h('td', { text: `${a.host}:${a.port}` }), h('td', { text: a.dav ? 'Yes' : 'No' }),
+        h('td', { class: a.blocked ? 'bad' : 'ok', text: a.blocked ? 'Blocked: enter the new password' : 'OK' }),
+        h('td', {}, state.demo ? null : h('div', { class: 'acc-actions' },
+          h('button', { class: 'tool-btn', type: 'button', text: a.blocked ? 'Fix password…' : 'Edit…', on: { click: () => openAccountForm(a) } }),
+          h('button', { class: 'tool-btn', type: 'button', text: 'Remove…', on: { click: () => removeAccount(a) } }))))))));
+  }
+  $('#acc-add').disabled = state.demo;
+  if (!$('#dlg-accounts').open) $('#dlg-accounts').showModal();
+}
+
+/* ---------- account form ---------- */
+const accf = {
+  editing: null,
+  val: (id) => $('#accf-' + id).value.trim(),
+  num: (id) => parseInt($('#accf-' + id).value, 10) || 0,
+};
+
+function openAccountForm(acct) {
+  accf.editing = acct;
+  $('#accf-title').textContent = acct ? `Edit account “${acct.name}”` : 'Add account';
+  const set = (id, v) => { $('#accf-' + id).value = v ?? ''; };
+  set('name', acct?.name); set('display', acct?.displayName); set('email', acct?.email); set('user', acct && acct.username !== acct.email ? acct.username : '');
+  set('pass', ''); set('host', acct?.host); set('port', acct?.port || ''); set('smtphost', acct?.smtpHost);
+  set('smtpport', acct?.smtpPort || ''); set('dav', acct?.davUrl);
+  $('#accf-name').readOnly = !!acct;
+  $('#accf-pass').placeholder = acct ? (acct.blocked ? 'enter the new password' : 'leave empty to keep the saved password') : '';
+  $('#accf-note').textContent = acct?.blocked
+    ? 'The server rejected this account’s password, so lumanet stopped trying to avoid locking it. Enter the correct password.'
+    : 'The password is kept in your system keyring, never in a file. “Test connection” makes one login attempt; a rejected login is never tried twice.';
+  $('#accf-result').replaceChildren();
+  $('#dlg-account-form').showModal();
+  (acct ? $('#accf-pass') : $('#accf-name')).focus();
+}
+
+function accountPayload() {
+  return {
+    name: accf.val('name'), displayName: accf.val('display'), email: accf.val('email'), username: accf.val('user'), password: $('#accf-pass').value,
+    host: accf.val('host'), port: accf.num('port'), smtpHost: accf.val('smtphost'), smtpPort: accf.num('smtpport'),
+    davUrl: accf.val('dav'), edit: !!accf.editing,
+  };
+}
+
+function formResult(ok, text) {
+  $('#accf-result').replaceChildren(h('span', { class: ok ? 'ok' : 'bad', text: (ok ? '✓ ' : '✗ ') + text }));
+}
+
+async function testAccount() {
+  const btn = $('#accf-test');
+  btn.disabled = true;
+  formResult(true, 'Testing…');
+  try {
+    const r = await api.post('/api/accounts/test', accountPayload());
+    const lines = [];
+    lines.push(r.imapOk ? ['ok', 'Mail server: login works.'] : ['bad', 'Mail server: ' + r.imap]);
+    if (r.davChecked) lines.push(r.davOk ? ['ok', 'Calendar & contacts: login works.'] : ['bad', 'Calendar & contacts: ' + r.dav]);
+    $('#accf-result').replaceChildren(...lines.map(([c, t]) => h('div', { class: c, text: (c === 'ok' ? '✓ ' : '✗ ') + t })));
+    if (r.rejected) $('#accf-result').append(h('div', { class: 'bad small', text: 'Do not retry with the same password: repeated failures lock the account.' }));
+  } catch (e) { formResult(false, e.message); }
+  btn.disabled = false;
+}
+
+async function saveAccount() {
+  try {
+    const r = await api.post('/api/accounts', accountPayload());
+    $('#dlg-account-form').close();
+    await refreshState();
+    setStatus(`Account “${r.saved}” saved.` + (accf.editing ? '' : ' Press F5 to download its mail.'));
+    if ($('#dlg-accounts').open) showAccounts();
+    loadMessages(false);
+  } catch (e) { formResult(false, e.message); }
+}
+
+async function removeAccount(a) {
+  const ok = await askConfirm(`Remove “${a.name}”?`,
+    'The account and its saved password are removed from lumanet. Your downloaded mail, calendar and contacts stay as files on disk, so nothing is lost.', 'Remove');
+  if (!ok) return;
+  try {
+    await api.post(`/api/accounts/${encodeURIComponent(a.name)}/remove`);
+    if (state.sel.account === a.name) state.sel = { kind: 'all' };
+    await refreshState();
+    showAccounts();
+    loadMessages(false);
+  } catch (e) { setStatus(e.message, true); }
+}
+
+$('#acc-add').addEventListener('click', () => openAccountForm(null));
+$('#accf-test').addEventListener('click', testAccount);
+$('#accf-save').addEventListener('click', saveAccount);
+$('#accf-cancel').addEventListener('click', () => $('#dlg-account-form').close());
+$('#acc-form').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+
+/* ---------- splitters ---------- */
+function makeSplitter(el, onDrag) {
+  el.addEventListener('pointerdown', (e) => {
+    if (el.classList.contains('static')) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    const move = (ev) => onDrag(ev);
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+  });
+}
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+makeSplitter($('#split-folders'), (e) => {
+  const panes = $('#mail-panes'), w = clamp(e.clientX - panes.getBoundingClientRect().left, 150, 520);
+  panes.style.setProperty('--folder-w', w + 'px');
+  store.set('folderW', w);
+});
+makeSplitter($('#split-list'), (e) => {
+  const reading = $('#reading'), r = reading.getBoundingClientRect(), panes = $('#mail-panes');
+  if (currentLayout() === 'wide') {
+    const w = clamp(e.clientX - r.left, 220, r.width - 260);
+    panes.style.setProperty('--list-w', w + 'px'); store.set('listW', w);
+  } else {
+    const hgt = clamp(e.clientY - r.top, 90, r.height - 120);
+    panes.style.setProperty('--list-h', hgt + 'px'); store.set('listH', hgt);
+  }
+});
+
+/* ---------- global shortcuts ---------- */
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'F5') { e.preventDefault(); syncAll(); }
+  else if (e.key === 'F1') { e.preventDefault(); $('#dlg-help').showModal(); }
+  else if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); focusSearch(); }
+  else if (e.altKey && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
+    e.preventDefault(); setView(['mail', 'calendar', 'contacts'][Number(e.code.slice(-1)) - 1]);
+  } else if (e.key === 'Escape') {
+    if (openMenu) { closeMenu(true); return; }
+    if (document.activeElement === $('#mail-search')) clearSearch();
+  }
+});
+
+/* ---------- init ---------- */
+async function init() {
+  buildMenubar($('#menubar'), menusLeft, false);
+  buildMenubar($('#menubar-right'), [menuHelp], true);
+  $$('.space-btn').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+
+  const panes = $('#mail-panes');
+  panes.dataset.layout = store.get('layout', 'classic');
+  for (const [key, prop] of [['folderW', '--folder-w'], ['listW', '--list-w'], ['listH', '--list-h']]) {
+    const v = store.get(key, '');
+    if (v) panes.style.setProperty(prop, v + 'px');
+  }
+
+  try {
+    await refreshState();
+    setStatus('Ready');
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+  setView(store.get('view', 'mail'));
+  showPlaceholder();
+  await loadMessages(false);
+}
+
+init();

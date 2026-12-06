@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package ui
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"strconv"
+	"strings"
+	"time"
+
+	"lse.group/lumanet/internal/app"
+	"lse.group/lumanet/internal/config"
+	"lse.group/lumanet/internal/mail/send"
+)
+
+type sendInput struct {
+	Account     string   `json:"account"`
+	To          string   `json:"to"`
+	Cc          string   `json:"cc"`
+	Bcc         string   `json:"bcc"`
+	Subject     string   `json:"subject"`
+	Body        string   `json:"body"`
+	InReplyTo   string   `json:"inReplyTo"`
+	References  []string `json:"references"`
+	Attachments []struct {
+		Name string `json:"name"`
+		Data string `json:"data"` // base64
+	} `json:"attachments"`
+}
+
+const (
+	maxAttachments     = 20
+	maxAttachmentTotal = 20 << 20 // most servers refuse more than 20-25 MB per message
+)
+
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		fail(w, 400, "Demo mode: nothing is sent.")
+		return
+	}
+	var in sendInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20)).Decode(&in); err != nil {
+		fail(w, 400, "Bad request.")
+		return
+	}
+	var files []send.Attachment
+	total := 0
+	if len(in.Attachments) > maxAttachments {
+		fail(w, 400, fmt.Sprintf("At most %d attachments.", maxAttachments))
+		return
+	}
+	for _, a := range in.Attachments {
+		data, err := base64.StdEncoding.DecodeString(a.Data)
+		if err != nil {
+			fail(w, 400, "An attachment could not be read.")
+			return
+		}
+		if total += len(data); total > maxAttachmentTotal {
+			fail(w, 413, "The attachments are larger than 20 MB in total. Most mail servers refuse that; send fewer or smaller files.")
+			return
+		}
+		files = append(files, send.Attachment{Name: SafeFilename(a.Name), Data: data})
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	acct := cfg.Find(in.Account)
+	switch {
+	case acct == nil:
+		fail(w, 404, "No such account.")
+		return
+	case acct.AuthBlocked:
+		fail(w, 409, "This account is blocked after a failed login. Fix its password under Tools > Accounts.")
+		return
+	}
+	if !s.sendMu.TryLock() {
+		fail(w, 409, "A message is already being sent.")
+		return
+	}
+	defer s.sendMu.Unlock()
+
+	id, err := s.ws.SendMail(r.Context(), *acct, app.Outgoing{
+		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body,
+		InReplyTo: in.InReplyTo, References: in.References, Attachments: files,
+	})
+	switch {
+	case app.IsAuthError(err):
+		app.BlockAccount(cfg, acct.Name)
+		fail(w, 401, "The outgoing server rejected the password. The account is now blocked so it does not get locked; fix the password under Tools > Accounts.")
+		return
+	case err != nil && id == "":
+		fail(w, 502, err.Error())
+		return
+	}
+	// The message is out: fetch the Sent copy in the background.
+	s.startJob("sync", func(logf func(string, ...any)) {
+		s.ws.SyncAccounts(context.Background(), cfg, acct.Name, app.What{Mail: true}, logf)
+	})
+	resp := map[string]string{"messageId": id}
+	if err != nil {
+		resp["warning"] = err.Error()
+	}
+	writeJSON(w, 200, resp)
+}
+
+func addrString(list []*mail.Address) string {
+	parts := make([]string, len(list))
+	for i, a := range list {
+		parts[i] = a.String()
+	}
+	return strings.Join(parts, ", ")
+}
+
+func parseAddrs(s string) []*mail.Address {
+	list, err := mail.ParseAddressList(s)
+	if err != nil {
+		return nil
+	}
+	return list
+}
+
+func prefixed(prefix, subject string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(subject)), strings.ToLower(prefix)) {
+		return subject
+	}
+	return prefix + " " + subject
+}
+
+func quoteText(text string) string {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimRight(text, "\r\n"), "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, ">") {
+			lines[i] = ">" + l
+		} else {
+			lines[i] = "> " + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// handleReply prefills a reply, reply-all or forward for the composer.
+func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, 400, "bad id")
+		return
+	}
+	mode := r.URL.Query().Get("mode")
+	if mode != "reply" && mode != "all" && mode != "forward" {
+		fail(w, 400, "mode must be reply, all or forward")
+		return
+	}
+	m, err := s.ws.Mail.Get(id)
+	if err != nil {
+		fail(w, 404, "no such message")
+		return
+	}
+	raw, err := s.ws.ReadMessage(id)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	b, err := RenderMessage(raw)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	text := b.Text
+	if strings.TrimSpace(text) == "" {
+		text = HTMLToText(b.HTML)
+	}
+	when := b.Date
+	if t, err := time.Parse(time.RFC3339, b.Date); err == nil {
+		when = t.Local().Format("Mon, 2 Jan 2006 15:04")
+	}
+
+	out := map[string]any{"account": m.Account, "to": "", "cc": "", "inReplyTo": "", "references": []string{}}
+	if mode == "forward" {
+		out["subject"] = prefixed("Fwd:", b.Subject)
+		out["body"] = "\n\n---------- Forwarded message ----------\nFrom: " + b.From + "\nDate: " + when +
+			"\nSubject: " + b.Subject + "\nTo: " + b.To + "\n\n" + text
+		writeJSON(w, 200, out)
+		return
+	}
+
+	cfg, _ := config.Load()
+	own := map[string]bool{}
+	for _, a := range cfg.Accounts {
+		own[strings.ToLower(a.Email)] = true
+	}
+	primary := parseAddrs(firstNonEmpty(b.ReplyTo, b.From))
+	seen := map[string]bool{}
+	var to, cc []*mail.Address
+	for _, a := range primary {
+		seen[strings.ToLower(a.Address)] = true
+		to = append(to, a)
+	}
+	if mode == "all" {
+		for _, a := range append(parseAddrs(b.To), parseAddrs(b.Cc)...) {
+			k := strings.ToLower(a.Address)
+			if own[k] || seen[k] {
+				continue
+			}
+			seen[k] = true
+			cc = append(cc, a)
+		}
+	}
+	var refs []string
+	for _, f := range strings.Fields(b.References) {
+		refs = append(refs, f)
+	}
+	if b.MessageID != "" {
+		refs = append(refs, b.MessageID)
+	}
+	out["to"], out["cc"] = addrString(to), addrString(cc)
+	out["subject"] = prefixed("Re:", b.Subject)
+	out["inReplyTo"], out["references"] = b.MessageID, refs
+	out["body"] = "\n\nOn " + when + ", " + b.From + " wrote:\n" + quoteText(text) + "\n"
+	writeJSON(w, 200, out)
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}

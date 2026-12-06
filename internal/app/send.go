@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strings"
+	"time"
+
+	"lse.group/lumanet/internal/config"
+	"lse.group/lumanet/internal/mail/send"
+)
+
+// Outgoing is a message the user wrote. To, Cc and Bcc are address lists as
+// typed ("Ana <ana@x.org>, bob@y.org").
+type Outgoing struct {
+	Account     string
+	To, Cc      string
+	Bcc         string
+	Subject     string
+	Body        string
+	InReplyTo   string
+	References  []string
+	Attachments []send.Attachment
+}
+
+const maxRecipients = 100
+
+func parseList(label, s string) ([]*mail.Address, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	list, err := mail.ParseAddressList(s)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", label, err)
+	}
+	return list, nil
+}
+
+// SendMail delivers the message through the account's outgoing server and
+// queues a copy for the server's Sent folder. A rejected password comes back
+// as an auth error; the caller must block the account.
+func (w *Workspace) SendMail(ctx context.Context, a config.Account, o Outgoing) (string, error) {
+	to, err := parseList("To", o.To)
+	if err != nil {
+		return "", err
+	}
+	cc, err := parseList("Cc", o.Cc)
+	if err != nil {
+		return "", err
+	}
+	bcc, err := parseList("Bcc", o.Bcc)
+	if err != nil {
+		return "", err
+	}
+	if len(to)+len(cc)+len(bcc) == 0 {
+		return "", errors.New("Add at least one recipient.")
+	}
+	if len(to)+len(cc)+len(bcc) > maxRecipients {
+		return "", fmt.Errorf("At most %d recipients per message.", maxRecipients)
+	}
+	pw, err := config.Password(a.Name)
+	if err != nil {
+		return "", fmt.Errorf("No saved password for this account (%v).", err)
+	}
+	m := send.Message{
+		From: mail.Address{Name: a.DisplayName, Address: a.Email}, To: to, Cc: cc, Bcc: bcc,
+		Subject: o.Subject, Body: o.Body, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
+	}
+	raw, id, err := send.Build(m, time.Now())
+	if err != nil {
+		return "", err
+	}
+	host, port := a.SMTPAddr()
+	srv := send.Server{Host: host, Port: port, Username: a.Username, Password: pw}
+	if err := w.Deliver(ctx, srv, a.Email, m.Recipients(), raw); err != nil {
+		return "", err
+	}
+	if err := w.Mail.QueueAppend(a.Name, raw); err != nil {
+		return id, fmt.Errorf("The message was sent, but its copy could not be queued for the Sent folder: %w", err)
+	}
+	return id, nil
+}

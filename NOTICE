@@ -1,0 +1,18 @@
+lumanet
+Copyright 2026 LSE Group
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes software from third parties under their own permissive licenses
+(MIT, BSD-2/3-Clause, ISC), notably:
+
+  github.com/emersion/go-imap, go-message, go-sasl, go-ical, go-vcard,
+  go-webdav                                   MIT
+  github.com/teambition/rrule-go              MIT
+  github.com/zalando/go-keyring, danieljoos/wincred   MIT
+  github.com/godbus/dbus, github.com/google/uuid       BSD
+  modernc.org/sqlite, libc, memory, mathutil and related   BSD-3-Clause
+  golang.org/x/sys, golang.org/x/term         BSD-3-Clause
+
+The LSE Group name and logo (branding/) are trademarks of LSE Group. They are
+not licensed under the Apache License; see section 6 of the license.

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "Lumanet Dark",
+  "base": "dark",
+  "colors": {
+    "background": "#16181d",
+    "surface": "#1e2128",
+    "surfaceAlt": "#272b34",
+    "border": "#343944",
+    "text": "#e6e9ef",
+    "textMuted": "#98a1b0",
+    "accent": "#5b8def",
+    "accentText": "#0b1020",
+    "link": "#7aa7ff",
+    "success": "#4cc38a",
+    "warning": "#e3b341",
+    "danger": "#ff6b6b",
+    "selection": "#26407a",
+    "selectionText": "#ffffff",
+    "unread": "#9ec1ff",
+    "starred": "#e3b341"
+  }
+}

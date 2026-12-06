@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "Lumanet Light",
+  "base": "light",
+  "colors": {
+    "background": "#ffffff",
+    "surface": "#f6f7f9",
+    "surfaceAlt": "#eceef2",
+    "border": "#d5d9e0",
+    "text": "#1b1f27",
+    "textMuted": "#5b6472",
+    "accent": "#2a68de",
+    "accentText": "#ffffff",
+    "link": "#1a5fd0",
+    "success": "#1a7f4b",
+    "warning": "#9a6700",
+    "danger": "#c62828",
+    "selection": "#dbe7ff",
+    "selectionText": "#10265a",
+    "unread": "#0b3a9e",
+    "starred": "#b7791f"
+  }
+}

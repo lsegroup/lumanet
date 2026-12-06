@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package ui
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-vcard"
+
+	"lse.group/lumanet/internal/app"
+	"lse.group/lumanet/internal/calendar"
+	"lse.group/lumanet/internal/config"
+	"lse.group/lumanet/internal/contacts"
+	mailstore "lse.group/lumanet/internal/mail/store"
+	"lse.group/lumanet/internal/plugin"
+	"lse.group/lumanet/internal/version"
+)
+
+const defaultTheme = "lumanet-light"
+
+type themeInfo struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Base    string `json:"base"`
+	Builtin bool   `json:"builtin"`
+}
+
+func (s *Server) loadThemes() (map[string]*plugin.Theme, []themeInfo) {
+	plugins, _ := plugin.Discover(s.ws.Layout.PluginsDir())
+	themes, _ := plugin.Themes(plugins)
+	var infos []themeInfo
+	for _, p := range plugins {
+		if t, ok := themes[p.ID]; ok {
+			infos = append(infos, themeInfo{ID: p.ID, Name: t.Name, Base: t.Base, Builtin: p.Builtin})
+		}
+	}
+	return themes, infos
+}
+
+func activeTheme(cfg *config.File, themes map[string]*plugin.Theme) string {
+	if _, ok := themes[cfg.Theme]; ok {
+		return cfg.Theme
+	}
+	return defaultTheme
+}
+
+func (s *Server) handleThemeCSS(w http.ResponseWriter, r *http.Request) {
+	cfg, err := config.Load()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	themes, _ := s.loadThemes()
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Write([]byte(themes[activeTheme(cfg, themes)].CSS()))
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	type account struct {
+		Name        string `json:"name"`
+		Email       string `json:"email"`
+		DisplayName string `json:"displayName"`
+		Username    string `json:"username"`
+		Host        string `json:"host"`
+		Port        int    `json:"port"`
+		DAVURL      string `json:"davUrl"`
+		SMTPHost    string `json:"smtpHost"`
+		SMTPPort    int    `json:"smtpPort"`
+		Blocked     bool   `json:"blocked"`
+		DAV         bool   `json:"dav"`
+	}
+	type folder struct {
+		Account string `json:"account"`
+		Name    string `json:"name"`
+		Path    string `json:"path"`
+		Total   int    `json:"total"`
+		Unread  int    `json:"unread"`
+		Special string `json:"special"`
+	}
+	st := struct {
+		Pending   int                 `json:"pending"`
+		Version   map[string]string   `json:"version"`
+		Demo      bool                `json:"demo"`
+		Accounts  []account           `json:"accounts"`
+		Folders   []folder            `json:"folders"`
+		Themes    []themeInfo         `json:"themes"`
+		Theme     string              `json:"theme"`
+		Calendars []map[string]string `json:"calendars"`
+		Books     []map[string]string `json:"books"`
+	}{
+		Version: map[string]string{
+			"name": version.Name, "version": version.Version, "tagline": version.Tagline,
+			"copyright": version.Copyright, "url": version.URL, "license": version.License,
+		},
+		Demo:      s.demo,
+		Accounts:  []account{},
+		Folders:   []folder{},
+		Calendars: []map[string]string{},
+		Books:     []map[string]string{},
+	}
+	for _, a := range cfg.Accounts {
+		st.Accounts = append(st.Accounts, account{a.Name, a.Email, a.DisplayName, a.Username, a.Host, a.Port, a.DAVURL, a.SMTPHost, a.SMTPPort, a.AuthBlocked, a.DAVURL != ""})
+	}
+	folders, err := s.ws.Mail.Folders()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	for _, f := range folders {
+		st.Folders = append(st.Folders, folder{f.Account, f.Name, f.Path, f.Total, f.Unread, f.Special})
+	}
+	cols, _ := s.ws.Calendar.Collections("")
+	for _, c := range cols {
+		st.Calendars = append(st.Calendars, map[string]string{"account": c.Account, "name": c.Name, "href": c.Href, "color": c.Color})
+	}
+	books, _ := s.ws.Contacts.Books("")
+	for _, b := range books {
+		st.Books = append(st.Books, map[string]string{"account": b.Account, "name": b.Name, "href": b.Href})
+	}
+	for _, a := range cfg.Accounts {
+		n, _ := s.ws.Mail.PendingChanges(a.Name)
+		st.Pending += n
+	}
+	themes, infos := s.loadThemes()
+	st.Themes, st.Theme = infos, activeTheme(cfg, themes)
+	writeJSON(w, 200, st)
+}
+
+func intParam(r *http.Request, name string, def, max int) int {
+	n, err := strconv.Atoi(r.URL.Query().Get(name))
+	if err != nil || n < 0 {
+		return def
+	}
+	if n > max {
+		return max
+	}
+	return n
+}
+
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	q := mailstore.ParseQuery(r.URL.Query().Get("q"))
+	if a := r.URL.Query().Get("account"); a != "" && q.Account == "" {
+		q.Account = a
+	}
+	q.FolderName = r.URL.Query().Get("folder")
+	limit := intParam(r, "limit", 100, 500)
+	q.Limit, q.Offset = limit+1, intParam(r, "offset", 0, 1<<30)
+
+	msgs, err := s.ws.Mail.Search(q)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	more := len(msgs) > limit
+	if more {
+		msgs = msgs[:limit]
+	}
+	type item struct {
+		ID       int64  `json:"id"`
+		Account  string `json:"account"`
+		Folder   string `json:"folder"`
+		From     string `json:"from"`
+		FromAddr string `json:"fromAddr"`
+		Subject  string `json:"subject"`
+		Date     string `json:"date"`
+		Unread   bool   `json:"unread"`
+		Flagged  bool   `json:"flagged"`
+		Size     int64  `json:"size"`
+	}
+	out := make([]item, 0, len(msgs))
+	for _, m := range msgs {
+		from := m.FromName
+		if from == "" {
+			from = m.FromAddr
+		}
+		out = append(out, item{m.ID, m.Account, m.Folder, from, m.FromAddr, m.Subject, m.Date.Format(time.RFC3339),
+			!strings.Contains(m.Flags, `\Seen`), strings.Contains(m.Flags, `\Flagged`), m.Size})
+	}
+	writeJSON(w, 200, map[string]any{"messages": out, "more": more})
+}
+
+func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, 400, "bad id")
+		return
+	}
+	m, err := s.ws.Mail.Get(id)
+	if err != nil {
+		fail(w, 404, "no such message")
+		return
+	}
+	raw, err := s.ws.ReadMessage(id)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	body, err := RenderMessage(raw)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	resp := struct {
+		*Body
+		ID      int64  `json:"id"`
+		Account string `json:"account"`
+		Folder  string `json:"folder"`
+		Frame   string `json:"frame"`
+	}{Body: body, ID: id, Account: m.Account, Folder: m.Folder}
+	if body.HTML != "" {
+		resp.Frame = FrameDocument(body.HTML)
+	}
+	writeJSON(w, 200, resp)
+}
+
+func parseDay(v string, def time.Time) time.Time {
+	if t, err := time.ParseInLocation("2006-01-02", v, time.Local); err == nil {
+		return t
+	}
+	return def
+}
+
+func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+	from := parseDay(r.URL.Query().Get("from"), monthStart)
+	to := parseDay(r.URL.Query().Get("to"), from.AddDate(0, 1, 0))
+	if to.Sub(from) > 400*24*time.Hour {
+		fail(w, 400, "range too large")
+		return
+	}
+	events, err := s.ws.Calendar.Candidates("", from, to)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	occ, _ := calendar.Agenda(events, from, to)
+	cols, _ := s.ws.Calendar.Collections("")
+	names, colors := map[string]string{}, map[string]string{}
+	for _, c := range cols {
+		names[c.Account+c.Href], colors[c.Account+c.Href] = c.Name, c.Color
+	}
+	type item struct {
+		Account  string `json:"account"`
+		Calendar string `json:"calendar"`
+		Color    string `json:"color"`
+		Summary  string `json:"summary"`
+		Location string `json:"location"`
+		Start    string `json:"start"`
+		End      string `json:"end"`
+		AllDay   bool   `json:"allDay"`
+	}
+	out := make([]item, 0, len(occ))
+	for _, o := range occ {
+		k := o.Account + o.Calendar
+		out = append(out, item{o.Account, names[k], colors[k], o.Summary, o.Location,
+			o.Start.Format(time.RFC3339), o.End.Format(time.RFC3339), o.AllDay})
+	}
+	writeJSON(w, 200, map[string]any{"events": out})
+}
+
+func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
+	q := contacts.Query{
+		Account: r.URL.Query().Get("account"), Book: r.URL.Query().Get("book"),
+		Text: r.URL.Query().Get("q"), Limit: intParam(r, "limit", 500, 2000),
+	}
+	res, err := s.ws.Contacts.Search(q)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	type item struct {
+		ID      int64    `json:"id"`
+		Account string   `json:"account"`
+		Book    string   `json:"book"`
+		Name    string   `json:"name"`
+		Org     string   `json:"org"`
+		Emails  []string `json:"emails"`
+		Phones  []string `json:"phones"`
+	}
+	out := make([]item, 0, len(res))
+	for _, c := range res {
+		out = append(out, item{c.ID, c.Account, c.Book, c.Name, c.Org, strings.Fields(c.Emails), splitPhones(c.Phones)})
+	}
+	writeJSON(w, 200, map[string]any{"contacts": out})
+}
+
+func splitPhones(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return []string{}
+	}
+	return strings.Split(s, ", ")
+}
+
+func (s *Server) handleContact(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, 400, "bad id")
+		return
+	}
+	c, err := s.ws.Contacts.Get(id)
+	if err != nil {
+		fail(w, 404, "no such contact")
+		return
+	}
+	card, err := vcard.NewDecoder(strings.NewReader(c.Raw)).Decode()
+	if err != nil {
+		fail(w, 500, "unreadable vCard")
+		return
+	}
+	type labeled struct {
+		Value string `json:"value"`
+		Type  string `json:"type"`
+	}
+	list := func(field string) []labeled {
+		out := []labeled{}
+		for _, f := range card[field] {
+			out = append(out, labeled{f.Value, strings.ToLower(strings.Join(f.Params.Types(), ", "))})
+		}
+		return out
+	}
+	addrs := []string{}
+	for _, a := range card.Addresses() {
+		var parts []string
+		for _, p := range []string{a.StreetAddress, a.ExtendedAddress, a.PostalCode + " " + a.Locality, a.Region, a.Country} {
+			if p = strings.TrimSpace(p); p != "" {
+				parts = append(parts, p)
+			}
+		}
+		addrs = append(addrs, strings.Join(parts, ", "))
+	}
+	writeJSON(w, 200, map[string]any{
+		"id": c.ID, "account": c.Account, "name": c.Name,
+		"org":   strings.ReplaceAll(card.PreferredValue(vcard.FieldOrganization), ";", " "),
+		"title": card.PreferredValue(vcard.FieldTitle), "note": card.PreferredValue(vcard.FieldNote),
+		"emails": list(vcard.FieldEmail), "phones": list(vcard.FieldTelephone), "urls": list(vcard.FieldURL),
+		"addresses": addrs,
+	})
+}
+
+func (s *Server) logJob(format string, a ...any) {
+	s.jobMu.Lock()
+	defer s.jobMu.Unlock()
+	s.jobLog = append(s.jobLog, fmt.Sprintf(format, a...))
+	if len(s.jobLog) > 200 {
+		s.jobLog = s.jobLog[len(s.jobLog)-200:]
+	}
+}
+
+func (s *Server) startJob(name string, fn func(logf func(string, ...any))) bool {
+	s.jobMu.Lock()
+	if s.job != "" {
+		s.jobMu.Unlock()
+		return false
+	}
+	s.job, s.jobLog = name, nil
+	s.jobMu.Unlock()
+	go func() {
+		fn(s.logJob)
+		s.jobMu.Lock()
+		s.job = ""
+		s.jobLog = append(s.jobLog, "finished")
+		s.jobMu.Unlock()
+	}()
+	return true
+}
+
+func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
+	s.jobMu.Lock()
+	defer s.jobMu.Unlock()
+	log := s.jobLog
+	if log == nil {
+		log = []string{}
+	}
+	writeJSON(w, 200, map[string]any{"running": s.job, "log": log})
+}
+
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		fail(w, 400, "Demo mode: no real accounts to sync.")
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	only := r.URL.Query().Get("account")
+	if only != "" && cfg.Find(only) == nil {
+		fail(w, 404, "No such account.")
+		return
+	}
+	if !s.startJob("sync", func(logf func(string, ...any)) {
+		s.ws.SyncAccounts(context.Background(), cfg, only, app.Everything, logf)
+	}) {
+		fail(w, 409, "Another job is running.")
+		return
+	}
+	writeJSON(w, 202, map[string]string{"started": "sync"})
+}
+
+func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	if !s.startJob("reindex", func(logf func(string, ...any)) {
+		for _, a := range cfg.Accounts {
+			if err := s.ws.Reindex(a, app.Everything, logf); err != nil {
+				logf("%s: error: %v", a.Name, err)
+			}
+		}
+	}) {
+		fail(w, 409, "Another job is running.")
+		return
+	}
+	writeJSON(w, 202, map[string]string{"started": "reindex"})
+}
+
+func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	themes, _ := s.loadThemes()
+	if _, ok := themes[in.ID]; !ok {
+		fail(w, 404, "no such theme")
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	cfg.Theme = in.ID
+	if err := cfg.Save(); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 202, map[string]string{"status": "bye"})
+	s.Quit()
+}
+
+// handleFlags marks a message read/unread or starred. The change shows at
+// once and reaches the server at the next sync.
+func (s *Server) handleFlags(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, 400, "bad id")
+		return
+	}
+	var in struct {
+		Seen    *bool `json:"seen"`
+		Flagged *bool `json:"flagged"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || (in.Seen == nil && in.Flagged == nil) {
+		fail(w, 400, "bad request")
+		return
+	}
+	for flag, on := range map[string]*bool{`\Seen`: in.Seen, `\Flagged`: in.Flagged} {
+		if on == nil {
+			continue
+		}
+		if _, err := s.ws.Mail.SetFlag(id, flag, *on); err != nil {
+			fail(w, 404, "no such message")
+			return
+		}
+	}
+	m, err := s.ws.Mail.Get(id)
+	if err != nil {
+		fail(w, 404, "no such message")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"unread": !strings.Contains(m.Flags, `\Seen`), "flagged": strings.Contains(m.Flags, `\Flagged`)})
+}
+
+// handleAttachment sends one attachment as a forced download. It is never
+// shown inside the application: the type is neutral, the browser may not
+// sniff it, and a sandbox policy applies even if a browser tried to render it.
+func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
+	id, err1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	n, err2 := strconv.Atoi(r.PathValue("n"))
+	if err1 != nil || err2 != nil || n < 0 {
+		fail(w, 400, "bad request")
+		return
+	}
+	raw, err := s.ws.ReadMessage(id)
+	if err != nil {
+		fail(w, 404, "no such message")
+		return
+	}
+	b, err := RenderMessage(raw)
+	if err != nil || n >= len(b.Attachments) {
+		fail(w, 404, "no such attachment")
+		return
+	}
+	a := b.Attachments[n]
+	name := SafeFilename(a.Name)
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(name, `\`, "_")+`"; filename*=UTF-8''`+url.PathEscape(name))
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	h.Set("Content-Length", strconv.Itoa(len(a.Data)))
+	w.Write(a.Data)
+}
+
+// handleMove deletes (to Trash) or archives a message. The message disappears
+// at once; the server is told at the next sync.
+func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, 400, "bad id")
+		return
+	}
+	var in struct {
+		To           string `json:"to"`
+		ConfirmPurge bool   `json:"confirmPurge"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	m, err := s.ws.Mail.Get(id)
+	if err != nil {
+		fail(w, 404, "no such message")
+		return
+	}
+	action, dest, err := s.ws.Mail.QueueMove(id, in.To, in.ConfirmPurge)
+	switch {
+	case errors.Is(err, mailstore.ErrNeedConfirm):
+		writeJSON(w, 409, map[string]any{"error": err.Error(), "needsConfirm": true})
+		return
+	case errors.Is(err, mailstore.ErrNoSpecialFolder), errors.Is(err, mailstore.ErrAlreadyThere):
+		fail(w, 409, err.Error())
+		return
+	case errors.Is(err, sql.ErrNoRows):
+		fail(w, 404, "no such message")
+		return
+	case err != nil:
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]string{"action": action, "dest": dest, "account": m.Account})
+}
+
+// handleAddresses suggests recipients while typing: address book first, then
+// people who wrote to you, without the user's own addresses.
+func (s *Server) handleAddresses(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	type item struct {
+		Name   string `json:"name"`
+		Email  string `json:"email"`
+		Source string `json:"source"`
+	}
+	out := []item{}
+	if len([]rune(q)) < 2 {
+		writeJSON(w, 200, map[string]any{"suggestions": out})
+		return
+	}
+	own := map[string]bool{}
+	if cfg, err := config.Load(); err == nil {
+		for _, a := range cfg.Accounts {
+			own[strings.ToLower(a.Email)] = true
+		}
+	}
+	seen := map[string]bool{}
+	add := func(name, email, source string) {
+		k := strings.ToLower(strings.TrimSpace(email))
+		if k == "" || own[k] || seen[k] || len(out) >= 8 {
+			return
+		}
+		seen[k] = true
+		out = append(out, item{Name: name, Email: strings.TrimSpace(email), Source: source})
+	}
+	if contacts, err := s.ws.Contacts.Search(contacts.Query{Text: q, Limit: 20}); err == nil {
+		for _, c := range contacts {
+			for _, e := range strings.Fields(c.Emails) {
+				add(c.Name, e, "contact")
+			}
+		}
+	}
+	if people, err := s.ws.Mail.Correspondents(q, 20); err == nil {
+		for _, p := range people {
+			add(p.Name, p.Addr, "mail")
+		}
+	}
+	writeJSON(w, 200, map[string]any{"suggestions": out})
+}

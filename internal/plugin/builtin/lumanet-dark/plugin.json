@@ -1,0 +1,10 @@
+{
+  "api": 1,
+  "id": "lumanet-dark",
+  "name": "Lumanet Dark",
+  "version": "1.0.0",
+  "type": "theme",
+  "author": "LSE Group",
+  "license": "Apache-2.0",
+  "theme": "theme.json"
+}

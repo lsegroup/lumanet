@@ -28,10 +28,11 @@ import (
 const defaultTheme = "lumanet-light"
 
 type themeInfo struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Base    string `json:"base"`
-	Builtin bool   `json:"builtin"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Base    string            `json:"base"`
+	Builtin bool              `json:"builtin"`
+	Colors  map[string]string `json:"colors"` // a few colors for the preview in Settings
 }
 
 func (s *Server) loadThemes() (map[string]*plugin.Theme, []themeInfo) {
@@ -40,7 +41,10 @@ func (s *Server) loadThemes() (map[string]*plugin.Theme, []themeInfo) {
 	var infos []themeInfo
 	for _, p := range plugins {
 		if t, ok := themes[p.ID]; ok {
-			infos = append(infos, themeInfo{ID: p.ID, Name: t.Name, Base: t.Base, Builtin: p.Builtin})
+			infos = append(infos, themeInfo{ID: p.ID, Name: t.Name, Base: t.Base, Builtin: p.Builtin, Colors: map[string]string{
+				"background": t.Colors["background"], "surface": t.Colors["surface"], "text": t.Colors["text"],
+				"accent": t.Colors["accent"], "selection": t.Colors["selection"],
+			}})
 		}
 	}
 	return themes, infos
@@ -92,6 +96,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Special string `json:"special"`
 	}
 	st := struct {
+		DataDir   string              `json:"dataDir"`
 		Pending   int                 `json:"pending"`
 		Version   map[string]string   `json:"version"`
 		Demo      bool                `json:"demo"`
@@ -107,6 +112,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			"copyright": version.Copyright, "url": version.URL, "license": version.License,
 		},
 		Demo:      s.demo,
+		DataDir:   s.ws.Layout.Root,
 		Accounts:  []account{},
 		Folders:   []folder{},
 		Calendars: []map[string]string{},

@@ -235,3 +235,32 @@ a.chip:hover { background: var(--lm-surface-alt); }
 #suggest .opt.active, #suggest .opt:hover { background: var(--lm-selection); color: var(--lm-selection-text); }
 #suggest .src { color: var(--lm-text-muted); font-size: 11px; }
 #suggest .opt.active .src { color: inherit; opacity: 0.8; }
+
+/* ---------- settings ---------- */
+.settings-dlg { width: min(860px, 95vw); }
+.settings { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; min-height: 380px; margin-top: 8px; }
+.set-nav { display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--lm-border); padding-right: 12px; }
+.set-nav button { text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.set-nav button:hover { background: var(--lm-surface-alt); }
+.set-nav button[aria-current="true"] { background: var(--lm-selection); color: var(--lm-selection-text); font-weight: 600; }
+.set-panels h3 { margin: 0 0 4px; font-size: 15px; }
+.set-panels .sub { margin: 0 0 14px; color: var(--lm-text-muted); }
+.set-panels .group { margin: 0 0 22px; }
+.set-panels .group > h4 { margin: 0 0 8px; font-size: 13px; color: var(--lm-text-muted); font-weight: 600; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--lm-border) 55%, transparent); }
+.set-row select { padding: 5px 8px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.theme-card { text-align: left; padding: 10px; border: 2px solid var(--lm-border); border-radius: 10px; background: var(--lm-background); cursor: pointer; }
+.theme-card[aria-pressed="true"] { border-color: var(--lm-accent); }
+.theme-card .sw { display: flex; height: 38px; border-radius: 6px; overflow: hidden; margin-bottom: 8px; border: 1px solid var(--lm-border); }
+.theme-card .sw i { flex: 1; }
+.layout-opts { display: flex; gap: 8px; flex-wrap: wrap; }
+.kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; }
+.kv dt { color: var(--lm-text-muted); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.account-dlg { width: min(520px, 94vw); }
+.account-dlg .form-grid { grid-template-columns: 130px 1fr; }
+.adv { margin: 12px 0 4px; }
+.adv summary { cursor: pointer; color: var(--lm-link); }
+.adv-actions { margin-top: 10px; }
+#accf-intro { margin: 0 0 6px; }

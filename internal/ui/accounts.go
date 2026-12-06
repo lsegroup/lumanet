@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,10 +11,13 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"lse.group/lumanet/internal/config"
+	"lse.group/lumanet/internal/discover"
 )
 
 var (
@@ -221,4 +225,39 @@ func (s *Server) handleAccountRemove(w http.ResponseWriter, r *http.Request) {
 	s.ws.Calendar.ResetAccount(name)
 	s.ws.Contacts.ResetAccount(name)
 	writeJSON(w, 200, map[string]string{"removed": name, "files": s.ws.Layout.Account(name)})
+}
+
+// policyFiles lists the administrator's domain policy files: a system-wide one
+// and one in the user's lumanet folder.
+func (s *Server) policyFiles() []string {
+	return []string{"/etc/lumanet/domains.json", filepath.Join(s.ws.Layout.Root, "domains.json")}
+}
+
+// handleDiscover finds the servers for an email address. It never logs in.
+func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		fail(w, 400, "Demo mode: accounts cannot be changed.")
+		return
+	}
+	var in struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		fail(w, 400, "Bad request.")
+		return
+	}
+	find := s.discover
+	if find == nil {
+		find = func(ctx context.Context, email string) (discover.Result, error) {
+			return discover.Default(s.policyFiles()...).Discover(ctx, email)
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	res, err := find(ctx, in.Email)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"found": false, "error": err.Error(), "result": res})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"found": true, "result": res})
 }

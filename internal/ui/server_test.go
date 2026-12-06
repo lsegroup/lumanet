@@ -180,6 +180,7 @@ func TestAPI(t *testing.T) {
 	h.login()
 
 	var st struct {
+		DataDir  string
 		Version  map[string]string
 		Demo     bool
 		Accounts []struct{ Name, Email string }
@@ -195,6 +196,14 @@ func TestAPI(t *testing.T) {
 	}
 	if st.Version["version"] != "0.1.0" || st.Version["url"] != "https://lumanet.info" || !strings.Contains(st.Version["copyright"], "LSE Group") {
 		t.Fatalf("about info: %v", st.Version)
+	}
+	if st.DataDir == "" || !strings.Contains(st.DataDir, "/") {
+		t.Fatalf("the data folder must be reported for the Settings page: %q", st.DataDir)
+	}
+	for _, th := range st.Themes {
+		if th.Colors["background"] == "" || th.Colors["accent"] == "" {
+			t.Fatalf("themes need preview colors: %+v", th)
+		}
 	}
 	if !st.Demo || len(st.Accounts) != 2 || len(st.Themes) != 2 || st.Theme != "lumanet-light" {
 		t.Fatalf("state: %+v", st)

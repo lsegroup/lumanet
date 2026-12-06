@@ -3,7 +3,9 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -22,6 +24,7 @@ import (
 
 	"lse.group/lumanet/internal/app"
 	"lse.group/lumanet/internal/config"
+	"lse.group/lumanet/internal/discover"
 )
 
 type plain struct {
@@ -270,5 +273,52 @@ func TestAccountEndpointsRefusedInDemoMode(t *testing.T) {
 	h.login()
 	if code := h.post("/api/accounts", `{"name":"a","email":"me@example.com","host":"x.example","password":"p"}`, lumanetHeader); code != 400 {
 		t.Fatalf("demo mode must refuse account changes, got %d", code)
+	}
+}
+
+func TestDiscoverEndpoint(t *testing.T) {
+	p := newPlain(t)
+	var asked []string
+	p.srv.discover = func(_ context.Context, email string) (discover.Result, error) {
+		asked = append(asked, email)
+		if strings.HasSuffix(email, "@nowhere.example") {
+			return discover.Result{}, errors.New("No mail server was found for nowhere.example.")
+		}
+		return discover.Result{Email: email, IMAPHost: "mail.example.org", IMAPPort: 993, IMAPVerified: true, SMTPHost: "mail.example.org", SMTPPort: 465, SMTPVerified: true,
+			DAVURL: "https://mail.example.org/radicale/", DAVVerified: true, Source: "srv"}, nil
+	}
+	var out struct {
+		Found  bool
+		Error  string
+		Result discover.Result
+	}
+	if code := p.call("/api/accounts/discover", `{"email":"ana@example.org"}`, &out); code != 200 || !out.Found || out.Result.IMAPHost != "mail.example.org" || out.Result.DAVURL == "" {
+		t.Fatalf("found: %d %+v", code, out)
+	}
+	out = struct {
+		Found  bool
+		Error  string
+		Result discover.Result
+	}{}
+	if code := p.call("/api/accounts/discover", `{"email":"x@nowhere.example"}`, &out); code != 200 || out.Found || !strings.Contains(out.Error, "No mail server") {
+		t.Fatalf("not found must be a normal answer with a message: %d %+v", code, out)
+	}
+	if code := p.call("/api/accounts/discover", `not json`, nil); code != 400 {
+		t.Fatalf("bad body: %d", code)
+	}
+	if len(asked) != 2 {
+		t.Fatalf("asked %v", asked)
+	}
+	// discovery must never touch the mail server's login
+	if p.dialCalls.Load() != 0 || p.davRequests.Load() != 0 {
+		t.Fatal("discovery must not log in anywhere")
+	}
+}
+
+func TestDiscoverRefusedInDemoMode(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	if code := h.post("/api/accounts/discover", `{"email":"a@b.example"}`, lumanetHeader); code != 400 {
+		t.Fatalf("demo mode: %d", code)
 	}
 }

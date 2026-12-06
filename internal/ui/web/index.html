@@ -158,46 +158,63 @@
     </form>
   </dialog>
 
-  <dialog id="dlg-accounts" aria-labelledby="acc-title" class="wide">
+  <dialog id="dlg-settings" aria-labelledby="set-title" class="wide settings-dlg">
     <form method="dialog">
-      <h2 id="acc-title">Accounts</h2>
-      <div id="accounts-body"></div>
-      <div class="dlg-actions">
-        <button type="button" id="acc-add" class="tool-btn">Add account…</button>
-        <span class="spacer"></span>
-        <button class="tool-btn primary" value="close" autofocus>Close</button>
+      <h2 id="set-title">Settings</h2>
+      <div class="settings">
+        <nav class="set-nav" aria-label="Settings sections">
+          <button type="button" data-tab="accounts">Accounts</button>
+          <button type="button" data-tab="appearance">Appearance</button>
+          <button type="button" data-tab="mail">Mail</button>
+          <button type="button" data-tab="about">About and data</button>
+        </nav>
+        <div class="set-panels">
+          <section id="tab-accounts" data-panel="accounts"></section>
+          <section id="tab-appearance" data-panel="appearance" hidden></section>
+          <section id="tab-mail" data-panel="mail" hidden></section>
+          <section id="tab-about" data-panel="about" hidden></section>
+        </div>
       </div>
+      <div class="dlg-actions"><button class="tool-btn primary" value="close" autofocus>Close</button></div>
     </form>
   </dialog>
 
-  <dialog id="dlg-account-form" aria-labelledby="accf-title" class="wide">
+  <dialog id="dlg-account-form" aria-labelledby="accf-title" class="account-dlg">
     <form id="acc-form" method="dialog" autocomplete="off" novalidate>
-      <h2 id="accf-title">Add account</h2>
+      <h2 id="accf-title">Add your mail account</h2>
+      <p id="accf-intro" class="muted">Enter your name, email address and password. lumanet finds your mail, outgoing mail, calendar and contacts servers by itself.</p>
       <div class="form-grid">
-        <label for="accf-name">Account name</label>
-        <input id="accf-name" maxlength="40" placeholder="e.g. work (a short name, used for the folder)">
         <label for="accf-display">Your name</label>
-        <input id="accf-display" placeholder="shown to the people you write to, e.g. Ana Müller">
+        <input id="accf-display" placeholder="e.g. Ana Müller" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
         <label for="accf-email">Email address</label>
-        <input id="accf-email" type="email" placeholder="you@example.org">
-        <label for="accf-user">User name</label>
-        <input id="accf-user" placeholder="usually your email address (leave empty to use it)">
+        <input id="accf-email" type="text" inputmode="email" placeholder="you@company.com" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
         <label for="accf-pass">Password</label>
-        <input id="accf-pass" type="password" autocomplete="new-password">
-        <label for="accf-host">Mail server (IMAP)</label>
-        <div class="inline"><input id="accf-host" placeholder="mail.example.org"><input id="accf-port" class="port" inputmode="numeric" placeholder="993" aria-label="IMAP port"></div>
-        <label for="accf-smtphost">Outgoing server (SMTP)</label>
-        <div class="inline"><input id="accf-smtphost" placeholder="same as the mail server"><input id="accf-smtpport" class="port" inputmode="numeric" placeholder="465" aria-label="SMTP port"></div>
-        <label for="accf-dav">Calendar &amp; contacts</label>
-        <input id="accf-dav" placeholder="https://mail.example.org/radicale/  (optional)">
+        <div class="inline">
+          <input id="accf-pass" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <button type="button" id="accf-show" class="tool-btn" aria-pressed="false" title="Show or hide the password">Show</button>
+        </div>
       </div>
+      <details id="accf-adv" class="adv">
+        <summary>Server settings</summary>
+        <div class="form-grid">
+          <label for="accf-name">Account name</label>
+          <input id="accf-name" maxlength="40" placeholder="short name, used for the folder" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <label for="accf-user">User name</label>
+          <input id="accf-user" placeholder="empty = the email address" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+          <label for="accf-host">Mail server (IMAP)</label>
+          <div class="inline"><input id="accf-host" placeholder="mail.example.org" autocomplete="off" data-lpignore="true" data-form-type="other"><input id="accf-port" class="port" inputmode="numeric" placeholder="993" aria-label="IMAP port" autocomplete="off" data-lpignore="true" data-form-type="other"></div>
+          <label for="accf-smtphost">Outgoing server (SMTP)</label>
+          <div class="inline"><input id="accf-smtphost" placeholder="same as the mail server" autocomplete="off" data-lpignore="true" data-form-type="other"><input id="accf-smtpport" class="port" inputmode="numeric" placeholder="465" aria-label="SMTP port" autocomplete="off" data-lpignore="true" data-form-type="other"></div>
+          <label for="accf-dav">Calendar &amp; contacts</label>
+          <input id="accf-dav" placeholder="https://mail.example.org/radicale/  (optional)" autocomplete="off" data-lpignore="true" data-form-type="other">
+        </div>
+        <div class="adv-actions"><button type="button" id="accf-test" class="tool-btn">Test login only</button></div>
+      </details>
       <p id="accf-note" class="muted small"></p>
       <div id="accf-result" role="status" aria-live="polite"></div>
       <div class="dlg-actions">
-        <button type="button" id="accf-test" class="tool-btn">Test connection</button>
-        <span class="spacer"></span>
         <button type="button" id="accf-cancel" class="tool-btn">Cancel</button>
-        <button type="button" id="accf-save" class="tool-btn primary">Save</button>
+        <button type="button" id="accf-save" class="tool-btn primary">Add account</button>
       </div>
     </form>
   </dialog>

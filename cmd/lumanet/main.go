@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"lse.group/lumanet/internal/calendar"
 	"lse.group/lumanet/internal/config"
 	"lse.group/lumanet/internal/contacts"
+	"lse.group/lumanet/internal/discover"
 	"lse.group/lumanet/internal/layout"
 	mailstore "lse.group/lumanet/internal/mail/store"
 	"lse.group/lumanet/internal/plugin"
@@ -34,6 +36,7 @@ const usage = `lumanet - LSE Group enterprise workspace client (mail, calendar, 
   lumanet account add --name N --email E --host H [--port 993] [--user U] [--dav-url URL]
   lumanet account list
   lumanet account unblock NAME
+  lumanet discover ADDRESS          (find the mail, outgoing and calendar servers; never logs in)
   lumanet sync [--account N] [--only mail,calendar,contacts]
   lumanet ui [--demo] [--port N] [--no-browser]
   lumanet version
@@ -69,6 +72,8 @@ func main() {
 		err = cmdAccount(args)
 	case "sync":
 		err = cmdSync(args)
+	case "discover":
+		err = cmdDiscover(args)
 	case "ui":
 		err = cmdUI(args)
 	case "version", "--version", "-v":
@@ -733,4 +738,32 @@ func trunc(s string, n int) string {
 		return string(r)
 	}
 	return string(r[:n-1]) + "…"
+}
+
+func cmdDiscover(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: lumanet discover ADDRESS")
+	}
+	home, err := config.Home()
+	if err != nil {
+		return err
+	}
+	res, err := discover.Default("/etc/lumanet/domains.json", filepath.Join(home, "domains.json")).Discover(context.Background(), args[0])
+	for _, n := range res.Notes {
+		fmt.Println(" ", n)
+	}
+	if err != nil {
+		return err
+	}
+	yes := func(ok bool) string {
+		if ok {
+			return "verified"
+		}
+		return "not found"
+	}
+	fmt.Printf("found through: %s\n", res.Source)
+	fmt.Printf("  mail (IMAP)      %s:%d  %s\n", res.IMAPHost, res.IMAPPort, yes(res.IMAPVerified))
+	fmt.Printf("  outgoing (SMTP)  %s:%d  %s\n", res.SMTPHost, res.SMTPPort, yes(res.SMTPVerified))
+	fmt.Printf("  calendar/contacts %s  %s\n", res.DAVURL, yes(res.DAVVerified))
+	return nil
 }

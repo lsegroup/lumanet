@@ -271,37 +271,58 @@ const card = await ev("({ name: document.querySelector('.card h2')?.textContent,
 check('contact card is shown', !!card.name && /@/.test(card.dl), JSON.stringify(card));
 await shot('7-contacts-dark');
 
-// ---- accounts dialog ----
+// ---- settings page ----
 await ev("[...document.querySelectorAll('#menubar .menu-btn')].find((b) => b.textContent === 'Tools').click()");
 await sleep(150);
-await ev("[...document.querySelectorAll('.menu-item')].find((i) => i.textContent.startsWith('Accounts')).click()");
+await ev("[...document.querySelectorAll('.menu-item')].find((i) => i.textContent.startsWith('Settings')).click()");
 await sleep(300);
-check('Tools > Accounts lists the accounts', (await ev("document.querySelectorAll('#accounts-body tbody tr').length")) === 2);
+check('Tools > Settings opens on Accounts and lists both accounts', (await ev("document.querySelector('#dlg-settings').open && document.querySelectorAll('#tab-accounts tbody tr').length")) === 2);
+check('demo data cannot be changed: Add account is disabled', await ev("document.querySelector('#tab-accounts .tool-btn.primary').disabled"));
+await ev("document.querySelector('.set-nav button[data-tab=appearance]').click()");
+await sleep(200);
+const cards = await ev("[...document.querySelectorAll('#tab-appearance .theme-card')].map((c) => c.textContent + ':' + c.getAttribute('aria-pressed'))");
+check('Appearance shows both themes with the active one marked', cards.length === 2 && cards.some((c) => /Dark:true/.test(c)), cards.join(' | '));
+await ev("[...document.querySelectorAll('#tab-appearance .theme-card')].find((c) => c.textContent.includes('Light')).click()");
+await sleep(600);
+check('choosing a theme card restyles the page', (await ev('getComputedStyle(document.body).backgroundColor')) === 'rgb(255, 255, 255)');
+await shot('9-settings-appearance');
+await ev("document.querySelector('.set-nav button[data-tab=mail]').click()");
+await sleep(200);
+check('Mail settings: automatic check and mark-as-read', (await ev("!!document.querySelector('#set-sync') && !!document.querySelector('#set-markread')")) && (await ev("document.querySelector('#set-sync').value")) === '15');
+await ev("document.querySelector('.set-nav button[data-tab=about]').click()");
+await sleep(200);
+const aboutTab = await ev("document.querySelector('#tab-about').textContent");
+check('About and data shows the version and the data folder', aboutTab.includes('0.1.0') && aboutTab.includes('lumanet-demo-'), aboutTab.slice(0, 160));
 await key('Escape', 'Escape', 27);
+await sleep(200);
+check('Escape closes Settings', !(await ev("document.querySelector('#dlg-settings').open")));
 
 if (EMPTY_LINK) {
   await send('Page.navigate', { url: EMPTY_LINK });
   await sleep(2500);
-  check('first run says there are no accounts yet', /No accounts yet/.test(await ev("document.querySelector('#message-list').textContent")));
-  await ev("[...document.querySelectorAll('#menubar .menu-btn')].find((b) => b.textContent === 'Tools').click()");
-  await sleep(150);
-  await ev("[...document.querySelectorAll('.menu-item')].find((i) => i.textContent.startsWith('Accounts')).click()");
-  await sleep(300);
-  check('Accounts dialog offers Add account', await ev("document.querySelector('#dlg-accounts').open && !document.querySelector('#acc-add').disabled"));
-  await ev("document.querySelector('#acc-add').click()");
-  await sleep(300);
-  check('Add account form opens', await ev("document.querySelector('#dlg-account-form').open"));
+  check('first run says there are no accounts yet and offers a button', /No accounts yet/.test(await ev("document.querySelector('#message-list').textContent")) && await ev("!!document.querySelector('#message-list .tool-btn.primary')"));
+  await ev("document.querySelector('#message-list .tool-btn.primary').click()");
+  await sleep(400);
+  check('the simple add-account form opens: name, email, password only', await ev("document.querySelector('#dlg-account-form').open && !document.querySelector('#accf-adv').open && document.querySelector('#accf-title').textContent === 'Add your mail account'"));
+  const guards = await ev("['display', 'email', 'pass', 'host', 'user'].map((id) => document.querySelector('#accf-' + id)).every((e) => e.dataset.lpignore === 'true' && e.dataset['1pIgnore'] !== undefined || e.dataset.lpignore === 'true')");
+  check('password managers are told to leave the fields alone', guards);
+  await ev("document.querySelector('#accf-show').click()");
+  check('Show reveals the password', (await ev("document.querySelector('#accf-pass').type")) === 'text');
+  await ev("document.querySelector('#accf-show').click()");
   await ev("document.querySelector('#accf-save').click()");
-  await sleep(500);
-  check('saving an empty form explains what is wrong', /account name/i.test(await ev("document.querySelector('#accf-result').textContent")));
-  await ev("(() => { const set = (id, v) => { const e = document.querySelector('#accf-' + id); e.value = v; }; set('name', 'work'); set('email', 'me@example.org'); set('host', 'bad host name'); set('pass', 'x'); })()");
-  await ev("document.querySelector('#accf-test').click()");
-  await sleep(600);
-  check('a bad server name is rejected before any connection is made', /mail server name/i.test(await ev("document.querySelector('#accf-result').textContent")));
+  await sleep(400);
+  check('Add account with nothing entered explains what is missing', /email address and password/i.test(await ev("document.querySelector('#accf-result').textContent")));
+  await ev("(() => { document.querySelector('#accf-adv').open = true; const set = (id, v) => { document.querySelector('#accf-' + id).value = v; }; set('email', 'me@example.org'); set('pass', 'x'); set('host', 'bad host name'); })()");
+  await ev("document.querySelector('#accf-save').click()");
+  await sleep(700);
+  check('a bad server name is refused before any connection is made', /mail server name/i.test(await ev("document.querySelector('#accf-result').textContent")));
+  check('buttons are usable again after an error', !(await ev("document.querySelector('#accf-save').disabled")));
   await shot('8-account-form');
   await ev("document.querySelector('#accf-cancel').click()");
   await sleep(300);
   check('Cancel closes the form', !(await ev("document.querySelector('#dlg-account-form').open")));
+  await key('F1', 'F1', 112);
+  await sleep(200);
   await key('Escape', 'Escape', 27);
 }
 

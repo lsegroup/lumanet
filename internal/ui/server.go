@@ -23,6 +23,7 @@ import (
 
 	"lse.group/lumanet/branding"
 	"lse.group/lumanet/internal/app"
+	"lse.group/lumanet/internal/discover"
 )
 
 //go:embed web
@@ -43,6 +44,9 @@ type Server struct {
 	port string
 	quit chan struct{}
 	once sync.Once
+
+	// discover finds servers from an email address; tests replace it.
+	discover func(ctx context.Context, email string) (discover.Result, error)
 
 	sendMu   sync.Mutex
 	rejectMu sync.Mutex
@@ -147,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/job", s.handleJob)
 	mux.HandleFunc("POST /api/sync", s.handleSync)
 	mux.HandleFunc("POST /api/reindex", s.handleReindex)
+	mux.HandleFunc("POST /api/accounts/discover", s.handleDiscover)
 	mux.HandleFunc("POST /api/accounts/test", s.handleAccountTest)
 	mux.HandleFunc("POST /api/accounts", s.handleAccountSave)
 	mux.HandleFunc("POST /api/accounts/{name}/remove", s.handleAccountRemove)

@@ -427,7 +427,8 @@ function renderList() {
         ? [h('h3', { text: $('#mail-search').value.trim() ? 'No matching messages' : 'This folder is empty' }),
            h('div', { text: $('#mail-search').value.trim() ? 'Try fewer words, or set the scope to “Everywhere”.' : 'Nothing to show here.' })]
         : state.accounts.length === 0
-          ? [h('h3', { text: 'No accounts yet' }), h('div', { text: 'Add an account with “lumanet account add” (see Help), then press F5 to sync.' })]
+          ? [h('h3', { text: 'No accounts yet' }), h('div', { text: 'Add your mail account (Tools → Accounts…), then press F5 to download your mail.' }),
+             h('div', { style: { 'margin-top': '14px' } }, h('button', { class: 'tool-btn primary', type: 'button', text: 'Add account…', on: { click: () => { showAccounts(); openAccountForm(null); } } }))]
           : [h('h3', { text: 'No mail downloaded yet' }), h('div', { text: 'Choose File → Sync all accounts (F5).' })]));
     return;
   }

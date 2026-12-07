@@ -598,7 +598,10 @@ function mailParams(offset) {
 }
 
 async function loadMessages(append) {
-  const m = state.mail, gen = ++m.gen;
+  const m = state.mail;
+  if (append && m.loadingMore) return;
+  m.loadingMore = append;
+  const gen = ++m.gen;
   try {
     const r = await api.get('/api/messages?' + mailParams(append ? m.items.length : 0));
     if (gen !== m.gen) return;
@@ -612,9 +615,20 @@ async function loadMessages(append) {
     m.items = []; m.more = false;
     setStatus(e.message, true);
   }
+  m.loadingMore = false;
   renderList();
   updateStatusRight();
+  maybeLoadMore();
 }
+
+// Endless scrolling: load the next page when the end of the list is near.
+function maybeLoadMore() {
+  const box = $('#message-list'), m = state.mail;
+  if (!m.more || m.loadingMore || box.scrollHeight === 0) return;
+  if (box.scrollTop + box.clientHeight >= box.scrollHeight - 400) loadMessages(true);
+}
+$('#message-list').addEventListener('scroll', maybeLoadMore, { passive: true });
+new ResizeObserver(maybeLoadMore).observe($('#message-list'));
 
 function cellText(it, id) {
   switch (id) {
@@ -656,7 +670,7 @@ function renderList() {
       'data-id': it.id, 'aria-selected': String(on), on: { click: (e) => onRowClick(e, it.id) },
     }, ...state.columns.map((c) => {
       const text = cellText(it, c.id);
-      const cell = h('div', { class: `cell c-${c.id}${COLUMNS[c.id].icon ? ' c-icon' : ''}`, title: c.id === 'from' ? it.fromAddr : (c.id === 'date' ? new Date(it.date).toLocaleString() : text) },
+      const cell = h('div', { class: `lc c-${c.id}${COLUMNS[c.id].icon ? ' c-icon' : ''}`, title: c.id === 'from' ? it.fromAddr : (c.id === 'date' ? new Date(it.date).toLocaleString() : text) },
         text, c.id === 'subject' && showWhere ? h('span', { class: 'where', text: `${it.account} · ${it.folder}` }) : null);
       if (c.id === 'star') cell.addEventListener('click', (e) => { e.stopPropagation(); setFlags(it.id, { flagged: !it.flagged }); });
       if (c.id === 'read') cell.addEventListener('click', (e) => { e.stopPropagation(); setFlags(it.id, { seen: it.unread }); });
@@ -664,7 +678,7 @@ function renderList() {
     }), h('div'));
     frag.append(row);
   }
-  if (m.more) frag.append(h('div', { class: 'more' }, h('button', { class: 'tool-btn', text: 'Load more', on: { click: () => loadMessages(true) } })));
+  if (m.more) frag.append(h('div', { class: 'more', id: 'list-more', text: 'Loading more…' }));
   box.replaceChildren(frag);
   box.scrollTop = keep;
 }
@@ -1261,7 +1275,7 @@ async function pollJob() {
       if (state.pollCount % 4 === 0) {
         await refreshState();
         const m = state.mail;
-        if (!m.sel.size && !$('#mail-search').value.trim() && $('#message-list').scrollTop === 0 && !m.more) loadMessages(false);
+        if (!m.sel.size && !$('#mail-search').value.trim() && $('#message-list').scrollTop === 0) loadMessages(false);
       }
       setTimeout(pollJob, 700);
     } else {
@@ -1637,6 +1651,10 @@ async function init() {
   setView(store.get('view', 'mail'));
   showPlaceholder();
   await loadMessages(false);
+  // check for mail once when the app opens (unless the user turned automatic checking off)
+  if (!state.demo && store.get('autoSyncMin', '15') !== '0' && state.accounts.some((a) => !a.blocked)) {
+    try { await api.post('/api/sync'); pollJob(); } catch { /* a job is already running */ }
+  }
 }
 
 init();

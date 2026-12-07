@@ -81,6 +81,7 @@ func SyncAll(ctx context.Context, c *imapclient.Client, account, emailDir string
 	if err := appendQueued(c, account, boxes, st, logf); err != nil {
 		return fmt.Errorf("save sent mail to the server: %w", err)
 	}
+	sortBoxes(boxes)
 	for _, b := range boxes {
 		if slices.Contains(b.Attrs, imap.MailboxAttrNoSelect) || slices.Contains(b.Attrs, imap.MailboxAttrNonExistent) {
 			continue
@@ -158,18 +159,21 @@ func syncFolder(ctx context.Context, c *imapclient.Client, caps imap.CapSet, acc
 		serverUIDs = res.AllUIDs()
 	}
 
+	stored, err := st.UIDs(account, folder)
+	if err != nil {
+		return err
+	}
+	have := make(map[uint32]bool, len(stored))
+	for _, u := range stored {
+		have[u] = true
+	}
 	onServer := make(map[uint32]bool, len(serverUIDs))
 	var fresh []imap.UID
 	for _, u := range serverUIDs {
 		onServer[uint32(u)] = true
-		if uint32(u) > lastUID {
+		if !have[uint32(u)] { // not downloaded yet: also fills gaps left by an interrupted run
 			fresh = append(fresh, u)
 		}
-	}
-
-	stored, err := st.UIDs(account, folder)
-	if err != nil {
-		return err
 	}
 	var gone []uint32
 	for _, u := range stored {
@@ -188,7 +192,7 @@ func syncFolder(ctx context.Context, c *imapclient.Client, caps imap.CapSet, acc
 		}
 	}
 
-	slices.Sort(fresh)
+	slices.SortFunc(fresh, func(a, b imap.UID) int { return int(b) - int(a) }) // newest first
 	done := 0
 	for i := 0; i < len(fresh); i += metaChunk {
 		if err := ctx.Err(); err != nil {
@@ -203,7 +207,7 @@ func syncFolder(ctx context.Context, c *imapclient.Client, caps imap.CapSet, acc
 		if err != nil {
 			return err
 		}
-		slices.SortFunc(metas, func(a, b *imapclient.FetchMessageBuffer) int { return int(a.UID) - int(b.UID) })
+		slices.SortFunc(metas, func(a, b *imapclient.FetchMessageBuffer) int { return int(b.UID) - int(a.UID) })
 
 		for _, batch := range batches(metas) {
 			if err := ctx.Err(); err != nil {
@@ -212,8 +216,7 @@ func syncFolder(ctx context.Context, c *imapclient.Client, caps imap.CapSet, acc
 			if err := downloadBatch(c, account, folder, path, sel.UIDValidity, batch, st); err != nil {
 				return err
 			}
-			last := uint32(batch[len(batch)-1].UID)
-			if err := st.SetFolderState(account, folder, rel, sel.UIDValidity, last); err != nil {
+			if err := st.SetFolderState(account, folder, rel, sel.UIDValidity, max(lastUID, uint32(batch[0].UID))); err != nil {
 				return err
 			}
 			done += len(batch)
@@ -528,4 +531,37 @@ func appendQueued(c *imapclient.Client, account string, boxes []*imap.ListData, 
 	}
 	logf("%s: saved %d sent message(s) to %q", account, len(items), sent)
 	return nil
+}
+
+// boxRank orders folders for downloading: what people read first comes first.
+func boxRank(b *imap.ListData) int {
+	switch {
+	case strings.EqualFold(b.Mailbox, "INBOX"):
+		return 0
+	case slices.Contains(b.Attrs, imap.MailboxAttrSent):
+		return 1
+	case slices.Contains(b.Attrs, imap.MailboxAttrDrafts):
+		return 2
+	case slices.Contains(b.Attrs, imap.MailboxAttrTrash):
+		return 3
+	case slices.Contains(b.Attrs, imap.MailboxAttrJunk):
+		return 4
+	case slices.Contains(b.Attrs, imap.MailboxAttrArchive):
+		return 5
+	}
+	switch strings.ToLower(b.Mailbox) {
+	case "sent", "sent items", "sent messages":
+		return 1
+	case "drafts":
+		return 2
+	case "trash", "deleted items":
+		return 3
+	case "junk", "spam":
+		return 4
+	}
+	return 10
+}
+
+func sortBoxes(boxes []*imap.ListData) {
+	slices.SortStableFunc(boxes, func(a, b *imap.ListData) int { return boxRank(a) - boxRank(b) })
 }

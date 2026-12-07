@@ -128,15 +128,15 @@ select:focus-visible, input:focus-visible, .list:focus-visible { outline: 2px so
 .row.selected { background: var(--lm-selection); color: var(--lm-selection-text); }
 .row.unread { font-weight: 700; color: var(--lm-unread); }
 .row.selected.unread { color: var(--lm-selection-text); }
-.row .cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
+.row .lc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
 .row .c-star { color: var(--lm-starred); cursor: pointer; }
 .row .c-read { color: var(--lm-accent); cursor: pointer; }
 .row .c-attach { font-weight: 400; }
 .row .c-date, .row .c-size, .row .c-to, .row .c-account, .row .c-folder { color: var(--lm-text-muted); font-weight: 400; }
 .row .c-size { text-align: right; }
 .row .where { color: var(--lm-text-muted); font-weight: 400; font-size: 11px; margin-left: 6px; }
-.row.selected .cell, .row.selected .where { color: inherit; }
-.more { padding: 10px; text-align: center; }
+.row.selected .lc, .row.selected .where { color: inherit; }
+.more { padding: 10px; text-align: center; color: var(--lm-text-muted); }
 .multi { padding: 22px 26px; }
 .multi h2 { margin: 0 0 12px; font-size: 18px; }
 

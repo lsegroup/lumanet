@@ -52,6 +52,7 @@ type Server struct {
 	// thunderbirdSources lists Thunderbird address books; tests replace it.
 	thunderbirdSources func() []thunderbird.Source
 	importMu           sync.Mutex
+	davMu              sync.Mutex // one write to the calendar or address book at a time
 
 	sendMu   sync.Mutex
 	rejectMu sync.Mutex
@@ -152,6 +153,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/prefs", s.handlePref)
 	mux.HandleFunc("POST /api/messages/{id}/flags", s.handleFlags)
 	mux.HandleFunc("POST /api/messages/{id}/move", s.handleMove)
+	mux.HandleFunc("POST /api/calendar/events", s.handleEvent)
+	mux.HandleFunc("POST /api/calendar/events/delete", s.handleEventDelete)
+	mux.HandleFunc("POST /api/contacts/save", s.handleContactSave)
+	mux.HandleFunc("POST /api/contacts/{id}/delete", s.handleContactDelete)
 	mux.HandleFunc("GET /api/contacts/sources", s.handleContactSources)
 	mux.HandleFunc("POST /api/contacts/import", s.handleContactImport)
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)

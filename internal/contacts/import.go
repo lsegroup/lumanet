@@ -233,3 +233,14 @@ func Import(ctx context.Context, hc webdav.HTTPClient, davURL, account, bookName
 	}
 	return res, nil
 }
+
+// CreateIn adds one new contact to the named address book, creating the book on
+// the server first if the account has none.
+func CreateIn(ctx context.Context, hc webdav.HTTPClient, davURL, account string, st *Store, nc NewContact, logf Logf) (string, error) {
+	book, err := ensureBook(ctx, hc, davURL, account, nc.Book, st, logf)
+	if err != nil {
+		return "", err
+	}
+	nc.Book = book.Href
+	return Create(ctx, hc, davURL, account, st, nc, logf)
+}

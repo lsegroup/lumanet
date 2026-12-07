@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,7 +68,20 @@ func Username(hc webdav.HTTPClient) string {
 // each user's own folder (Radicale with a per-user rights file) answer 403 or
 // 404 for the root lookup; then the principal is the user's own folder under
 // the DAV address, e.g. /radicale/<user>/.
+var (
+	principalMu    sync.Mutex
+	principalCache = map[string]string{} // davURL + user -> principal found by the fallback
+)
+
 func Principal(ctx context.Context, hc webdav.HTTPClient, davURL string, find func(context.Context) (string, error)) (string, error) {
+	user := Username(hc)
+	key := davURL + "\x00" + user
+	principalMu.Lock()
+	cached, ok := principalCache[key]
+	principalMu.Unlock()
+	if ok { // the server forbids the root lookup: do not ask again
+		return cached, nil
+	}
 	p, err := find(ctx)
 	if err == nil {
 		return p, nil
@@ -77,9 +91,12 @@ func Principal(ctx context.Context, hc webdav.HTTPClient, davURL string, find fu
 		return "", err
 	}
 	u, perr := url.Parse(davURL)
-	user := Username(hc)
 	if perr != nil || user == "" {
 		return "", err
 	}
-	return strings.TrimSuffix(u.Path, "/") + "/" + url.PathEscape(user) + "/", nil
+	p = strings.TrimSuffix(u.Path, "/") + "/" + url.PathEscape(user) + "/"
+	principalMu.Lock()
+	principalCache[key] = p
+	principalMu.Unlock()
+	return p, nil
 }

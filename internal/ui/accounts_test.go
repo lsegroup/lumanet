@@ -363,3 +363,55 @@ func TestContactImportRefusedInDemoMode(t *testing.T) {
 }
 
 func (p *plain) get(path string, out any) int { return p.harness.get(path, out) }
+
+func TestEventAndContactWriteRules(t *testing.T) {
+	p := newPlain(t)
+	post := func(path, body string) int { return p.call(path, body, nil) }
+	// no account with a calendar server yet
+	if c := post("/api/calendar/events", `{"account":"work","calendar":"/x/","title":"T","start":"2026-12-09T10:00:00Z","end":"2026-12-09T11:00:00Z"}`); c != 404 {
+		t.Fatalf("unknown account: %d", c)
+	}
+	if code := p.call("/api/accounts", p.body("work", "secret", true), nil); code != 200 {
+		t.Fatal(code)
+	}
+	for what, body := range map[string]string{
+		"no title":         `{"account":"work","calendar":"/x/","title":" ","start":"2026-12-09T10:00:00Z","end":"2026-12-09T11:00:00Z"}`,
+		"ends before":      `{"account":"work","calendar":"/x/","title":"T","start":"2026-12-09T11:00:00Z","end":"2026-12-09T10:00:00Z"}`,
+		"bad date":         `{"account":"work","calendar":"/x/","title":"T","start":"tomorrow","end":"later"}`,
+		"all-day bad date": `{"account":"work","calendar":"/x/","title":"T","allDay":true,"start":"2026-12-09T10:00:00Z","end":"2026-12-10"}`,
+		"garbage":          `nope`,
+	} {
+		if c := post("/api/calendar/events", body); c != 400 {
+			t.Errorf("%s: want 400, got %d", what, c)
+		}
+	}
+	if c := post("/api/calendar/events/delete", `{"account":"work"}`); c != 400 {
+		t.Errorf("delete without an event: %d", c)
+	}
+	if c := post("/api/contacts/save", `{"account":"work"}`); c != 400 {
+		t.Errorf("an empty contact: %d", c)
+	}
+	if c := post("/api/contacts/save", `{"id":999,"name":"x"}`); c != 404 {
+		t.Errorf("unknown contact: %d", c)
+	}
+	if c := post("/api/contacts/999/delete", ``); c != 404 {
+		t.Errorf("unknown contact delete: %d", c)
+	}
+	// a blocked account never writes
+	cfg, _ := config.Load()
+	cfg.Find("work").AuthBlocked = true
+	cfg.Save()
+	if c := post("/api/calendar/events", `{"account":"work","calendar":"/x/","title":"T","start":"2026-12-09T10:00:00Z","end":"2026-12-09T11:00:00Z"}`); c != 409 {
+		t.Errorf("blocked account: %d", c)
+	}
+}
+
+func TestEventAndContactWritesRefusedInDemoMode(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	for _, path := range []string{"/api/calendar/events", "/api/calendar/events/delete", "/api/contacts/save"} {
+		if c := h.post(path, `{"account":"store","title":"x","href":"/a"}`, lumanetHeader); c != 400 {
+			t.Errorf("%s in demo mode: %d", path, c)
+		}
+	}
+}

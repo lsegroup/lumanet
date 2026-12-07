@@ -64,6 +64,7 @@
           <button id="cal-prev" class="tool-btn" aria-label="Previous">&#9664;</button>
           <button id="cal-next" class="tool-btn" aria-label="Next">&#9654;</button>
         </div>
+        <button id="cal-new" class="tool-btn primary" title="Add an event">New event</button>
         <h2 id="cal-title"></h2>
         <span class="spacer"></span>
         <div class="seg">
@@ -76,6 +77,7 @@
 
     <section id="view-contacts" class="view" hidden>
       <div class="toolbar">
+        <button id="btn-newcontact" class="tool-btn primary" title="Add a contact">New contact</button>
         <button id="btn-import" class="tool-btn" title="Add contacts from a file or from Thunderbird">Import…</button>
         <div class="search"><input id="contact-search" type="search" autocomplete="off" spellcheck="false" placeholder="Search contacts by name, company, email or phone"></div>
       </div>
@@ -216,6 +218,47 @@
       <div class="dlg-actions">
         <button type="button" id="accf-cancel" class="tool-btn">Cancel</button>
         <button type="button" id="accf-save" class="tool-btn primary">Add account</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-event" aria-labelledby="ev-title-h" class="account-dlg">
+    <form id="ev-form" method="dialog" autocomplete="off" novalidate>
+      <h2 id="ev-title-h">New event</h2>
+      <div class="form-grid">
+        <label for="ev-title">Title</label><input id="ev-title" maxlength="200">
+        <label for="ev-cal">Calendar</label><select id="ev-cal"></select>
+        <label for="ev-allday">All day</label><div><input type="checkbox" id="ev-allday"></div>
+        <label for="ev-sd">Starts</label><div class="inline"><input type="date" id="ev-sd"><input type="time" id="ev-st"></div>
+        <label for="ev-ed">Ends</label><div class="inline"><input type="date" id="ev-ed"><input type="time" id="ev-et"></div>
+        <label for="ev-loc">Place</label><input id="ev-loc" maxlength="200">
+      </div>
+      <p id="ev-note" class="muted small"></p>
+      <div id="ev-result" role="status" aria-live="polite"></div>
+      <div class="dlg-actions">
+        <button type="button" id="ev-delete" class="tool-btn danger">Delete</button><span class="spacer"></span>
+        <button type="button" id="ev-cancel" class="tool-btn">Cancel</button>
+        <button type="button" id="ev-save" class="tool-btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-contact" aria-labelledby="ct-h" class="account-dlg">
+    <form id="ct-form" method="dialog" autocomplete="off" novalidate>
+      <h2 id="ct-h">New contact</h2>
+      <div class="form-grid">
+        <label for="ct-name">Name</label><input id="ct-name" maxlength="200">
+        <label for="ct-org">Company</label><input id="ct-org" maxlength="200">
+        <label for="ct-job">Job title</label><input id="ct-job" maxlength="200">
+        <label for="ct-emails">Email</label><textarea id="ct-emails" rows="2" placeholder="one address per line"></textarea>
+        <label for="ct-phones">Phone</label><textarea id="ct-phones" rows="2" placeholder="one number per line"></textarea>
+        <label for="ct-note">Note</label><textarea id="ct-note" rows="3"></textarea>
+      </div>
+      <div id="ct-result" role="status" aria-live="polite"></div>
+      <div class="dlg-actions">
+        <button type="button" id="ct-delete" class="tool-btn danger">Delete</button><span class="spacer"></span>
+        <button type="button" id="ct-cancel" class="tool-btn">Cancel</button>
+        <button type="button" id="ct-save" class="tool-btn primary">Save</button>
       </div>
     </form>
   </dialog>

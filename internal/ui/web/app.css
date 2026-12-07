@@ -316,3 +316,9 @@ a.chip:hover { background: var(--lm-surface-alt); }
   #print-area .card { padding: 0; max-width: none; }
   #print-area .avatar { display: none; }
 }
+.form-grid textarea { width: 100%; padding: 6px 9px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); resize: vertical; font: inherit; }
+.form-grid textarea:focus, .form-grid select:focus { border-color: var(--lm-accent); outline: 0; }
+.account-dlg .inline input[type=date] { flex: 1; } .account-dlg .inline input[type=time] { width: 120px; flex: none; }
+#ev-result .bad, #ct-result .bad { color: var(--lm-danger); }
+.ev { cursor: pointer; }
+.card-actions { display: flex; gap: 8px; margin-top: 18px; }

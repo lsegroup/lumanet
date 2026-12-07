@@ -1104,7 +1104,7 @@ function eventTitle(ev) {
 
 function evChip(ev, day) {
   const style = ev.color ? { '--ev': ev.color } : {};
-  return h('button', { class: 'ev', type: 'button', title: eventTitle(ev), style },
+  return h('button', { class: 'ev', type: 'button', title: eventTitle(ev), style, on: { click: (e) => { e.stopPropagation(); openEvent(ev); } } },
     ev.allDay ? null : h('span', { class: 't', text: fmtTime(ev.s) }), ev.summary);
 }
 
@@ -1134,7 +1134,7 @@ async function renderCalendar() {
       const today = ymd(new Date());
       for (let i = 0; i < 42; i++) {
         const d = addDays(gridStart, i), k = ymd(d), evs = byDay.get(k) || [];
-        const cell = h('div', { class: `cell ${d.getMonth() !== first.getMonth() ? 'other' : ''} ${k === today ? 'today' : ''}` },
+        const cell = h('div', { class: `cell ${d.getMonth() !== first.getMonth() ? 'other' : ''} ${k === today ? 'today' : ''}`, title: 'Double-click to add an event', on: { dblclick: () => openEvent(null, d) } },
           h('span', { class: 'num', text: String(d.getDate()) }));
         evs.slice(0, 4).forEach((ev) => cell.append(evChip(ev, d)));
         if (evs.length > 4) cell.append(h('button', { class: 'more-ev', type: 'button', text: `+${evs.length - 4} more`,
@@ -1156,7 +1156,7 @@ async function renderCalendar() {
           day = k;
           wrap.append(h('h3', { class: k === ymd(new Date()) ? 'today' : '', text: ev.s.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }) }));
         }
-        wrap.append(h('div', { class: 'ev', style: ev.color ? { '--ev': ev.color } : {}, title: eventTitle(ev) },
+        wrap.append(h('div', { class: 'ev', style: ev.color ? { '--ev': ev.color } : {}, title: eventTitle(ev), on: { click: () => openEvent(ev) } },
           h('span', { class: 't', text: ev.allDay ? 'All day' : `${fmtTime(ev.s)} – ${fmtTime(ev.e)}` }),
           h('span', { text: ev.summary + (ev.location ? '  ·  ' + ev.location : '') }),
           h('span', { class: 'muted', text: ev.calendar })));
@@ -1237,7 +1237,10 @@ async function selectContact(id) {
       h('div', { class: 'avatar', text: (c.name || '?').trim().charAt(0).toUpperCase() }),
       h('h2', { text: c.name || '(no name)' }),
       h('div', { class: 'sub', text: [c.title, c.org].filter(Boolean).join(' · ') }),
-      h('dl', {}, rows)));
+      h('dl', {}, rows),
+      h('div', { class: 'card-actions' },
+        h('button', { class: 'tool-btn', type: 'button', text: 'Edit…', on: { click: () => openContact(c) } }),
+        h('button', { class: 'tool-btn danger', type: 'button', text: 'Delete…', on: { click: () => deleteContact(c) } }))));
   } catch (e) {
     pane.replaceChildren(h('div', { class: 'empty' }, h('h3', { text: 'Cannot show this contact' }), h('div', { text: e.message })));
   }
@@ -1787,3 +1790,164 @@ function printContact(area) {
   }
   runPrint(area);
 }
+
+
+/* ---------- events: new, edit, delete ---------- */
+const evx = { current: null, busy: false };
+const pad2 = (n) => String(n).padStart(2, '0');
+const hm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+
+function writableCalendars() { return state.calendars.filter((c) => !(state.accounts.find((a) => a.name === c.account) || {}).blocked); }
+
+function openEvent(ev, day) {
+  if (state.demo) { setStatus('Demo data: events cannot be changed.', true); return; }
+  const cals = writableCalendars();
+  if (!cals.length) { setStatus('There is no calendar to save to yet. Add an account with a calendar server under Settings.', true); return; }
+  evx.current = ev; evx.busy = false;
+  $('#ev-title-h').textContent = ev ? 'Edit event' : 'New event';
+  $('#ev-cal').replaceChildren(...cals.map((c) => h('option', { value: c.account + '\n' + c.href, text: cals.length > 1 ? `${c.name} (${c.account})` : c.name })));
+  let allDay = false, s, e;
+  if (ev) {
+    $('#ev-cal').value = ev.account + '\n' + ev.calendarHref; $('#ev-cal').disabled = true;
+    allDay = ev.allDay; s = ev.s; e = allDay ? addDays(ev.e, -1) : ev.e;
+    $('#ev-title').value = ev.summary; $('#ev-loc').value = ev.location || '';
+  } else {
+    $('#ev-cal').disabled = false;
+    const base = day || startOfDay(new Date()), now = new Date();
+    s = new Date(base.getFullYear(), base.getMonth(), base.getDate(), day ? 9 : Math.min(23, now.getHours() + 1), 0);
+    e = new Date(s.getTime() + 3600000);
+    $('#ev-title').value = ''; $('#ev-loc').value = '';
+  }
+  $('#ev-allday').checked = allDay;
+  $('#ev-sd').value = ymd(s); $('#ev-ed').value = ymd(e);
+  $('#ev-st').value = allDay ? '09:00' : hm(s); $('#ev-et').value = allDay ? '10:00' : hm(e);
+  evTimeVisibility();
+  $('#ev-delete').hidden = !ev;
+  $('#ev-note').textContent = ev && ev.recurring ? 'This event repeats. Changing or deleting it changes the whole series.' : '';
+  $('#ev-result').replaceChildren();
+  setEvBusy(false);
+  $('#dlg-event').showModal();
+  $('#ev-title').focus();
+}
+function evTimeVisibility() { const on = $('#ev-allday').checked; $('#ev-st').hidden = on; $('#ev-et').hidden = on; }
+function setEvBusy(on) { evx.busy = on; for (const id of ['save', 'delete', 'cancel']) $('#ev-' + id).disabled = on; }
+function evError(text) { $('#ev-result').replaceChildren(h('div', { class: 'bad', text: '✗ ' + text })); }
+
+async function saveEvent() {
+  if (evx.busy) return;
+  const allDay = $('#ev-allday').checked, title = $('#ev-title').value.trim();
+  if (!title) { evError('Enter a title.'); return; }
+  const [account, href] = $('#ev-cal').value.split('\n');
+  const body = { account, title, location: $('#ev-loc').value.trim(), allDay };
+  if (allDay) {
+    if (!$('#ev-sd').value || !$('#ev-ed').value) { evError('Choose the dates.'); return; }
+    if ($('#ev-ed').value < $('#ev-sd').value) { evError('The event cannot end before it starts.'); return; }
+    const last = new Date($('#ev-ed').value + 'T00:00');
+    body.start = $('#ev-sd').value; body.end = ymd(addDays(last, 1));
+  } else {
+    const s = new Date(`${$('#ev-sd').value}T${$('#ev-st').value}`), e = new Date(`${$('#ev-ed').value}T${$('#ev-et').value}`);
+    if (isNaN(s) || isNaN(e)) { evError('Choose the date and time.'); return; }
+    if (e <= s) { evError('The event must end after it starts.'); return; }
+    body.start = s.toISOString(); body.end = e.toISOString();
+  }
+  if (evx.current) {
+    body.href = evx.current.href;
+    body.occurrenceStart = allDay ? ymd(evx.current.s) : evx.current.s.toISOString();
+  } else body.calendar = href;
+  setEvBusy(true);
+  $('#ev-result').replaceChildren(h('div', { class: 'muted', text: '… Saving to the server' }));
+  try {
+    await api.post('/api/calendar/events', body);
+    setEvBusy(false);
+    $('#dlg-event').close();
+    await refreshState();
+    renderCalendar();
+    setStatus('Event saved.');
+  } catch (e) { evError(e.message); setEvBusy(false); }
+}
+
+async function deleteEvent() {
+  const ev = evx.current;
+  if (!ev || evx.busy) return;
+  const rep = ev.recurring ? ' This repeating event will be deleted completely, with every occurrence.' : '';
+  if (!(await askConfirm(`Delete “${ev.summary}”?`, 'It is removed from your calendar on the server.' + rep, 'Delete'))) return;
+  setEvBusy(true);
+  try {
+    await api.post('/api/calendar/events/delete', { account: ev.account, href: ev.href });
+    setEvBusy(false);
+    $('#dlg-event').close();
+    await refreshState();
+    renderCalendar();
+    setStatus('Event deleted.');
+  } catch (e) { evError(e.message); setEvBusy(false); }
+}
+$('#cal-new').addEventListener('click', () => openEvent(null));
+$('#ev-allday').addEventListener('change', evTimeVisibility);
+$('#ev-save').addEventListener('click', saveEvent);
+$('#ev-delete').addEventListener('click', deleteEvent);
+$('#ev-cancel').addEventListener('click', () => { if (!evx.busy) $('#dlg-event').close(); });
+$('#ev-form').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); saveEvent(); } });
+
+/* ---------- contacts: new, edit, delete ---------- */
+const ctx_ = { current: null, busy: false };
+function setCtBusy(on) { ctx_.busy = on; for (const id of ['save', 'delete', 'cancel']) $('#ct-' + id).disabled = on; }
+function ctError(text) { $('#ct-result').replaceChildren(h('div', { class: 'bad', text: '✗ ' + text })); }
+
+function openContact(c) {
+  if (state.demo) { setStatus('Demo data: contacts cannot be changed.', true); return; }
+  if (!c && !state.accounts.some((a) => a.dav && !a.blocked)) { setStatus('Add an account with a calendar and contacts server first (Settings → Accounts).', true); return; }
+  ctx_.current = c; ctx_.busy = false;
+  $('#ct-h').textContent = c ? 'Edit contact' : 'New contact';
+  $('#ct-name').value = c ? c.name : ''; $('#ct-org').value = c ? c.org : ''; $('#ct-job').value = c ? c.title : '';
+  $('#ct-emails').value = c ? c.emails.map((x) => x.value).join('\n') : '';
+  $('#ct-phones').value = c ? c.phones.map((x) => x.value).join('\n') : '';
+  $('#ct-note').value = c ? c.note : '';
+  $('#ct-delete').hidden = !c;
+  $('#ct-result').replaceChildren();
+  setCtBusy(false);
+  $('#dlg-contact').showModal();
+  $('#ct-name').focus();
+}
+const lines = (v) => v.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+
+async function saveContact() {
+  if (ctx_.busy) return;
+  const body = { name: $('#ct-name').value.trim(), org: $('#ct-org').value.trim(), title: $('#ct-job').value.trim(), note: $('#ct-note').value.trim(),
+    emails: lines($('#ct-emails').value), phones: lines($('#ct-phones').value) };
+  if (!body.name && !body.emails.length) { ctError('Enter a name or an email address.'); return; }
+  if (ctx_.current) body.id = ctx_.current.id;
+  else {
+    const b = state.contacts.book, acct = (b && b.account) || (state.accounts.find((a) => a.dav && !a.blocked) || {}).name;
+    body.account = acct; if (b) body.book = b.href;
+  }
+  setCtBusy(true);
+  $('#ct-result').replaceChildren(h('div', { class: 'muted', text: '… Saving to the server' }));
+  try {
+    await api.post('/api/contacts/save', body);
+    setCtBusy(false);
+    $('#dlg-contact').close();
+    await refreshState();
+    await loadContacts();
+    if (ctx_.current) selectContact(ctx_.current.id);
+    setStatus('Contact saved.');
+  } catch (e) { ctError(e.message); setCtBusy(false); }
+}
+
+async function deleteContact(c) {
+  c = c || ctx_.current;
+  if (!c || ctx_.busy) return;
+  if (!(await askConfirm(`Delete “${c.name || 'this contact'}”?`, 'It is removed from your address book on the server.', 'Delete'))) return;
+  try {
+    await api.post(`/api/contacts/${c.id}/delete`);
+    if ($('#dlg-contact').open) $('#dlg-contact').close();
+    state.contacts.selected = null;
+    $('#contact-pane').replaceChildren();
+    await refreshState();
+    await loadContacts();
+    setStatus('Contact deleted.');
+  } catch (e) { setStatus(e.message, true); }
+}
+$('#btn-newcontact').addEventListener('click', () => openContact(null));
+$('#ct-save').addEventListener('click', saveContact);
+$('#ct-delete').addEventListener('click', () => deleteContact());
+$('#ct-cancel').addEventListener('click', () => { if (!ctx_.busy) $('#dlg-contact').close(); });

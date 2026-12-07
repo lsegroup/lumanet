@@ -5,7 +5,6 @@ package contacts
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -93,18 +92,18 @@ func syncBook(ctx context.Context, cl *carddav.Client, account string, b carddav
 	}
 
 	res, err := cl.SyncCollection(ctx, b.Path, &carddav.SyncQuery{DataRequest: fullData, SyncToken: token})
-	if err != nil && errors.Is(err, auth.ErrRejected) {
+	if err != nil && auth.IsRejected(err) {
 		return err
 	}
 	if err != nil && token != "" {
-		logf("%s/%s: sync token rejected, full resync", account, b.Name)
+		logf("%s/%s: incremental sync not possible, reading the whole list again", account, b.Name)
 		if err := st.ClearBook(account, b.Path); err != nil {
 			return err
 		}
 		res, err = cl.SyncCollection(ctx, b.Path, &carddav.SyncQuery{DataRequest: fullData})
 	}
 	if err != nil {
-		return err
+		return auth.Readable(err)
 	}
 
 	for _, href := range res.Deleted {

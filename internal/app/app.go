@@ -77,7 +77,7 @@ type What struct{ Mail, Calendar, Contacts bool }
 
 var Everything = What{Mail: true, Calendar: true, Contacts: true}
 
-func IsAuthError(err error) bool { return errors.Is(err, auth.ErrRejected) }
+func IsAuthError(err error) bool { return auth.IsRejected(err) }
 
 // SyncAccount syncs the selected modules of one account. It stops at the first
 // authentication rejection and returns it so the caller can block the account.

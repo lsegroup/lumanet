@@ -268,20 +268,27 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 	for _, c := range cols {
 		names[c.Account+c.Href], colors[c.Account+c.Href] = displayName(c.Name), c.Color
 	}
+	recurring := map[string]bool{}
+	for _, e := range events {
+		recurring[e.Account+e.Href] = e.Recurring
+	}
 	type item struct {
-		Account  string `json:"account"`
-		Calendar string `json:"calendar"`
-		Color    string `json:"color"`
-		Summary  string `json:"summary"`
-		Location string `json:"location"`
-		Start    string `json:"start"`
-		End      string `json:"end"`
-		AllDay   bool   `json:"allDay"`
+		Href         string `json:"href"`
+		CalendarHref string `json:"calendarHref"`
+		Recurring    bool   `json:"recurring"`
+		Account      string `json:"account"`
+		Calendar     string `json:"calendar"`
+		Color        string `json:"color"`
+		Summary      string `json:"summary"`
+		Location     string `json:"location"`
+		Start        string `json:"start"`
+		End          string `json:"end"`
+		AllDay       bool   `json:"allDay"`
 	}
 	out := make([]item, 0, len(occ))
 	for _, o := range occ {
 		k := o.Account + o.Calendar
-		out = append(out, item{o.Account, names[k], colors[k], o.Summary, o.Location,
+		out = append(out, item{o.Href, o.Calendar, recurring[o.Account+o.Href], o.Account, names[k], colors[k], o.Summary, o.Location,
 			o.Start.Format(time.RFC3339), o.End.Format(time.RFC3339), o.AllDay})
 	}
 	writeJSON(w, 200, map[string]any{"events": out})

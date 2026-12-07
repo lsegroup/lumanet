@@ -254,3 +254,14 @@ func (s *Store) ResetAccount(account string) error {
 	_, err := s.db.Exec(`DELETE FROM cal_collections WHERE account = ?`, account)
 	return err
 }
+
+// Get returns the stored event of a resource.
+func (s *Store) Get(account, href string) (Event, error) {
+	var e Event
+	var start, end int64
+	err := s.db.QueryRow(`SELECT id, account, calendar, href, etag, uid, summary, location, dtstart, dtend, all_day, recurring, raw
+		FROM cal_events WHERE account = ? AND href = ?`, account, href).
+		Scan(&e.ID, &e.Account, &e.Calendar, &e.Href, &e.ETag, &e.UID, &e.Summary, &e.Location, &start, &end, &e.AllDay, &e.Recurring, &e.Raw)
+	e.Start, e.End = time.Unix(start, 0), time.Unix(end, 0)
+	return e, err
+}

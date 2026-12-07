@@ -5,7 +5,6 @@ package calendar
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -78,18 +77,18 @@ func syncCalendar(ctx context.Context, cl *caldav.Client, account string, c cald
 	}
 
 	res, err := cl.SyncCollection(ctx, c.Path, &caldav.SyncQuery{CompRequest: fullData, SyncToken: token})
-	if err != nil && errors.Is(err, auth.ErrRejected) {
+	if err != nil && auth.IsRejected(err) {
 		return err
 	}
 	if err != nil && token != "" {
-		logf("%s/%s: sync token rejected, full resync", account, c.Name)
+		logf("%s/%s: incremental sync not possible, reading the whole list again", account, c.Name)
 		if err := st.ClearCollection(account, c.Path); err != nil {
 			return err
 		}
 		res, err = cl.SyncCollection(ctx, c.Path, &caldav.SyncQuery{CompRequest: fullData})
 	}
 	if err != nil {
-		return err
+		return auth.Readable(err)
 	}
 
 	for _, href := range res.Deleted {

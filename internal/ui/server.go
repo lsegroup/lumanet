@@ -78,6 +78,9 @@ func randomToken() string {
 	return hex.EncodeToString(b)
 }
 
+// Done is closed when the server is asked to stop.
+func (s *Server) Done() <-chan struct{} { return s.quit }
+
 // Quit stops Serve.
 func (s *Server) Quit() { s.once.Do(func() { close(s.quit) }) }
 

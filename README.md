@@ -4,6 +4,15 @@ Open-source enterprise workspace client for Linux, Windows and macOS: **email, c
 
 Status: early (0.1.0). Mail, calendar and address book sync, plain-file storage, cross-account search, sending mail, account setup, themes and a web interface work. Not yet tried against the company servers.
 
+## Native window
+
+`lumanet ui` opens lumanet in its own window. On Linux you can build it with its own native
+window (GTK + WebKitGTK, no browser involved): `scripts/build-native-linux.sh`. That build links
+the system WebKitGTK (`libwebkit2gtk-4.1-0`); the script fetches the development files without
+root if they are missing. The plain `go build` is pure Go and opens the window with an installed
+Edge, Chrome, Chromium or Brave in app mode (`--tab` uses a normal tab). Links in mail open in
+your default browser, downloads go to your Downloads folder.
+
 ## Try it
 
 ```

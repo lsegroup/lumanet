@@ -347,6 +347,10 @@ check('an untouched reply closes with Escape', !(await ev("document.querySelecto
 await ev("document.querySelector('#btn-write').click()");
 await sleep(300);
 check('Write opens an empty composer with Cc/Bcc hidden', (await ev("document.querySelector('#dlg-compose').open && document.querySelector('#comp-to').value === '' && document.querySelector('#comp-cc').hidden")));
+const cg = await ev(`(() => { const d = document.querySelector('#dlg-compose').getBoundingClientRect(), b = document.querySelector('#comp-body').getBoundingClientRect(), a = document.querySelector('#dlg-compose .dlg-actions').getBoundingClientRect(); return { dw: Math.round(d.width), dh: Math.round(d.height), iw: innerWidth, ih: innerHeight, bodyH: Math.round(b.height), actionsBottom: Math.round(a.bottom) }; })()`);
+check('the composer fills the whole window, like a compose window', cg.dw === cg.iw && cg.dh === cg.ih, JSON.stringify(cg));
+check('the message area takes the free space and the Send bar sits at the bottom', cg.bodyH > cg.ih * 0.5 && cg.actionsBottom >= cg.ih - 2, JSON.stringify(cg));
+await shot('4e-compose-full');
 await ev("(() => { const t = document.querySelector('#comp-to'); t.focus(); t.value = 'alex'; t.dispatchEvent(new Event('input', {bubbles: true})); })()");
 await sleep(700);
 const sug = await ev("({ shown: !document.querySelector('#suggest').hidden, items: [...document.querySelectorAll('#suggest .opt')].map((o) => o.textContent) })");

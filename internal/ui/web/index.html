@@ -167,12 +167,14 @@
       <div class="settings">
         <nav class="set-nav" aria-label="Settings sections">
           <button type="button" data-tab="accounts">Accounts</button>
+          <button type="button" data-tab="signatures">Signatures</button>
           <button type="button" data-tab="appearance">Appearance</button>
           <button type="button" data-tab="mail">Mail</button>
           <button type="button" data-tab="about">About and data</button>
         </nav>
         <div class="set-panels">
           <section id="tab-accounts" data-panel="accounts"></section>
+          <section id="tab-signatures" data-panel="signatures" hidden></section>
           <section id="tab-appearance" data-panel="appearance" hidden></section>
           <section id="tab-mail" data-panel="mail" hidden></section>
           <section id="tab-about" data-panel="about" hidden></section>
@@ -282,6 +284,8 @@
       <div class="form-grid compact">
         <label for="comp-from">From</label>
         <select id="comp-from"></select>
+        <label for="comp-sig">Signature</label>
+        <select id="comp-sig"></select>
         <label for="comp-to">To</label>
         <div class="inline"><input id="comp-to" placeholder="name@example.org, another@example.org"><button type="button" id="comp-more" class="tool-btn" title="Add Cc and Bcc">Cc / Bcc</button></div>
         <label for="comp-cc" class="opt" hidden>Cc</label>

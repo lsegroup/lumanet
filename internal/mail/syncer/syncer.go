@@ -46,10 +46,29 @@ func Connect(acct config.Account) (*imapclient.Client, error) {
 	})
 }
 
-func isTransient(err error) bool {
+func isTransient(err error) bool { return IsTransient(err) }
+
+// IsTransient reports whether err is a lost or timed-out connection (worth a
+// reconnect) rather than a refusal by the server.
+func IsTransient(err error) bool {
+	if err == nil {
+		return false
+	}
 	var ne net.Error
-	return errors.As(err, &ne) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	if errors.As(err, &ne) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if errors.Is(err, context.Canceled) {
+		return false // the user stopped the sync
+	}
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"eof", "connection reset", "broken pipe", "use of closed network connection", "i/o timeout", "connection closed"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // Login makes exactly one login attempt. Anything the server answers with

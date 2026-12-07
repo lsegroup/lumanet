@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/emersion/go-webdav"
@@ -124,7 +125,39 @@ func (w *Workspace) SyncAccount(ctx context.Context, acct config.Account, what W
 	return errors.Join(errs...)
 }
 
+// reconnectUnit scales the pause before a reconnect; tests make it tiny.
+var reconnectUnit = 3 * time.Second
+
+// syncMail downloads the account's mail. A lost connection (the server hung up,
+// the network dropped) is not the end: it reconnects and continues, because the
+// download resumes exactly where it stopped. Only successful logins are repeated;
+// a refused login still stops everything at once.
 func (w *Workspace) syncMail(ctx context.Context, acct config.Account, pw string, logf func(string, ...any)) error {
+	if err := w.Layout.Ensure(acct.Name); err != nil {
+		return err
+	}
+	const attempts = 6
+	var err error
+	for try := 1; try <= attempts; try++ {
+		err = w.syncMailOnce(ctx, acct, pw, logf)
+		if err == nil || IsAuthError(err) || !syncer.IsTransient(err) || ctx.Err() != nil {
+			return err
+		}
+		if try == attempts {
+			break
+		}
+		wait := time.Duration(try*try) * reconnectUnit
+		logf("%s: the connection was lost (%v). Reconnecting in %s and continuing (%d of %d)…", acct.Name, err, wait, try, attempts-1)
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
+}
+
+func (w *Workspace) syncMailOnce(ctx context.Context, acct config.Account, pw string, logf func(string, ...any)) error {
 	c, err := w.Dial(acct)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
@@ -134,9 +167,6 @@ func (w *Workspace) syncMail(ctx context.Context, acct config.Account, pw string
 		return err
 	}
 	defer func() { c.Logout().Wait() }() // a plain `defer c.Logout().Wait()` would send LOGOUT right now
-	if err := w.Layout.Ensure(acct.Name); err != nil {
-		return err
-	}
 	return syncer.SyncAll(ctx, c, acct.Name, w.Layout.Email(acct.Name), w.Mail, logf)
 }
 

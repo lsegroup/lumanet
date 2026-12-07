@@ -322,3 +322,10 @@ a.chip:hover { background: var(--lm-surface-alt); }
 #ev-result .bad, #ct-result .bad { color: var(--lm-danger); }
 .ev { cursor: pointer; }
 .card-actions { display: flex; gap: 8px; margin-top: 18px; }
+
+.sig-card { border: 1px solid var(--lm-border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: var(--lm-background); }
+.sig-card .sig-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.sig-card input.sig-name { flex: 1; padding: 5px 8px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); }
+.sig-card textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); color: var(--lm-text); font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
+.sig-card label.def { white-space: nowrap; color: var(--lm-text-muted); }
+#sig-result .ok { color: var(--lm-success); } #sig-result .bad { color: var(--lm-danger); }

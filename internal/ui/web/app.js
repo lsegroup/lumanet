@@ -979,6 +979,9 @@ function openCompose(pre) {
   if (!from.value) from.value = from.options[0].value;
   compSet('to', pre.to); compSet('cc', pre.cc); compSet('bcc', ''); compSet('subject', pre.subject); compSet('body', pre.body);
   compShowCc(!!pre.cc);
+  comp.sigBlock = ''; comp.sigName = '';
+  fillSignatureChoices(true);
+  applySignature($('#comp-sig').value);
   comp.inReplyTo = pre.inReplyTo || ''; comp.references = pre.references || []; comp.dirty = false; comp.sending = false; comp.files = []; renderFiles();
   $('#comp-title').textContent = pre.subject ? pre.subject : 'New message';
   $('#comp-result').replaceChildren();
@@ -1340,7 +1343,7 @@ function renderSettings(tab) {
   state.settingsTab = tab;
   $$('.set-nav button').forEach((b) => b.setAttribute('aria-current', String(b.dataset.tab === tab)));
   $$('.set-panels [data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== tab; });
-  ({ accounts: renderAccountsTab, appearance: renderAppearanceTab, mail: renderMailTab, about: renderAboutTab })[tab]();
+  ({ accounts: renderAccountsTab, signatures: renderSignaturesTab, appearance: renderAppearanceTab, mail: renderMailTab, about: renderAboutTab })[tab]();
 }
 $$('.set-nav button').forEach((b) => b.addEventListener('click', () => renderSettings(b.dataset.tab)));
 
@@ -1955,3 +1958,81 @@ $('#btn-newcontact').addEventListener('click', () => openContact(null));
 $('#ct-save').addEventListener('click', saveContact);
 $('#ct-delete').addEventListener('click', () => deleteContact());
 $('#ct-cancel').addEventListener('click', () => { if (!ctx_.busy) $('#dlg-contact').close(); });
+
+
+/* ---------- signatures ---------- */
+const sigx = { account: null, list: [], def: '' };
+
+function renderSignaturesTab() {
+  const box = $('#tab-signatures');
+  const accts = state.accounts;
+  if (!accts.length) { box.replaceChildren(h('h3', { text: 'Signatures' }), h('p', { class: 'muted', text: 'Add an account first.' })); return; }
+  if (!sigx.account || !accts.some((a) => a.name === sigx.account)) sigx.account = accts[0].name;
+  const a = accts.find((x) => x.name === sigx.account);
+  sigx.list = a.signatures.map((s) => ({ ...s }));
+  sigx.def = a.defaultSignature || '';
+  const sel = h('select', { id: 'sig-account' }, accts.map((x) => h('option', { value: x.name, text: x.email })));
+  sel.value = sigx.account;
+  sel.addEventListener('change', () => { sigx.account = sel.value; renderSignaturesTab(); });
+  drawSignatures(sel);
+}
+
+function drawSignatures(sel) {
+  const box = $('#tab-signatures');
+  const cards = sigx.list.map((s, i) => h('div', { class: 'sig-card' },
+    h('div', { class: 'sig-head' },
+      h('input', { class: 'sig-name', value: s.name, placeholder: 'Name, e.g. Formal', maxlength: '60', 'aria-label': 'Signature name',
+        on: { input: (e) => { if (sigx.def === s.name) sigx.def = e.target.value; s.name = e.target.value; } } }),
+      h('label', { class: 'def' }, h('input', { type: 'radio', name: 'sig-default', checked: sigx.def === s.name && s.name !== '',
+        on: { change: () => { sigx.def = s.name; } } }), ' Use for new messages'),
+      h('button', { class: 'tool-btn danger', type: 'button', text: 'Remove', on: { click: () => { if (sigx.def === s.name) sigx.def = ''; sigx.list.splice(i, 1); drawSignatures(sel); } } })),
+    h('textarea', { rows: '6', 'aria-label': 'Signature text', placeholder: 'Your name\nTitle, company\nPhone  ·  website', on: { input: (e) => { s.text = e.target.value; } } }, s.text)));
+  box.replaceChildren(
+    h('h3', { text: 'Signatures' }),
+    h('p', { class: 'sub', text: 'Added at the end of your messages. You can have several per account and pick one when you write. Plain text.' }),
+    h('div', { class: 'set-row' }, h('span', { text: 'Account' }), sel),
+    h('div', { style: { 'margin-top': '14px' } }, cards.length ? cards : h('p', { class: 'muted', text: 'No signatures yet.' })),
+    h('div', { class: 'adv-actions' },
+      h('button', { class: 'tool-btn', type: 'button', text: 'Add signature', disabled: state.demo || sigx.list.length >= 20, on: { click: () => { sigx.list.push({ name: sigx.list.length ? `Signature ${sigx.list.length + 1}` : 'Default', text: '' }); if (!sigx.def) sigx.def = sigx.list[sigx.list.length - 1].name; drawSignatures(sel); } } }),
+      h('button', { class: 'tool-btn primary', type: 'button', text: 'Save', disabled: state.demo, on: { click: saveSignatures } }),
+      h('span', { id: 'sig-result', role: 'status' })));
+}
+
+async function saveSignatures() {
+  const out = $('#sig-result');
+  try {
+    await api.post('/api/accounts/signatures', { account: sigx.account, signatures: sigx.list, default: sigx.def });
+    await refreshState();
+    out.replaceChildren(h('span', { class: 'ok', text: '  ✓ Saved' }));
+  } catch (e) { out.replaceChildren(h('span', { class: 'bad', text: '  ✗ ' + e.message })); }
+}
+
+/* signature in the composer */
+function sigsOf(accountName) { return (state.accounts.find((a) => a.name === accountName) || {}).signatures || []; }
+function sigBlock(text) { return text ? `\n-- \n${text}\n` : ''; }
+
+// Put the chosen signature at the end of the message, replacing the one this code added before.
+function applySignature(name) {
+  const body = $('#comp-body');
+  let v = body.value;
+  if (comp.sigBlock && v.endsWith(comp.sigBlock)) v = v.slice(0, v.length - comp.sigBlock.length);
+  const sig = sigsOf($('#comp-from').value).find((s) => s.name === name);
+  comp.sigBlock = sig && sig.text ? sigBlock(sig.text) : '';
+  body.value = comp.sigBlock ? v.replace(/\s+$/, '') + '\n' + comp.sigBlock : v;
+  comp.sigName = sig ? sig.name : '';
+}
+
+function fillSignatureChoices(selectDefault) {
+  const sel = $('#comp-sig'), list = sigsOf($('#comp-from').value);
+  sel.replaceChildren(h('option', { value: '', text: 'None' }), ...list.map((s) => h('option', { value: s.name, text: s.name })));
+  const acct = state.accounts.find((a) => a.name === $('#comp-from').value) || {};
+  sel.value = selectDefault && list.some((s) => s.name === acct.defaultSignature) ? acct.defaultSignature : '';
+  $('#comp-sig').closest('.form-grid').querySelector('label[for=comp-sig]').hidden = list.length === 0;
+  sel.hidden = list.length === 0;
+}
+$('#comp-sig').addEventListener('change', () => { applySignature($('#comp-sig').value); comp.dirty = true; });
+$('#comp-from').addEventListener('change', () => {
+  const untouched = !comp.sigBlock || $('#comp-body').value.endsWith(comp.sigBlock);
+  fillSignatureChoices(untouched);
+  if (untouched) applySignature($('#comp-sig').value);
+});

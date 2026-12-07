@@ -75,17 +75,19 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type account struct {
-		Name        string `json:"name"`
-		Email       string `json:"email"`
-		DisplayName string `json:"displayName"`
-		Username    string `json:"username"`
-		Host        string `json:"host"`
-		Port        int    `json:"port"`
-		DAVURL      string `json:"davUrl"`
-		SMTPHost    string `json:"smtpHost"`
-		SMTPPort    int    `json:"smtpPort"`
-		Blocked     bool   `json:"blocked"`
-		DAV         bool   `json:"dav"`
+		Name             string             `json:"name"`
+		Email            string             `json:"email"`
+		DisplayName      string             `json:"displayName"`
+		Username         string             `json:"username"`
+		Host             string             `json:"host"`
+		Port             int                `json:"port"`
+		DAVURL           string             `json:"davUrl"`
+		SMTPHost         string             `json:"smtpHost"`
+		SMTPPort         int                `json:"smtpPort"`
+		Blocked          bool               `json:"blocked"`
+		DAV              bool               `json:"dav"`
+		Signatures       []config.Signature `json:"signatures"`
+		DefaultSignature string             `json:"defaultSignature"`
 	}
 	type folder struct {
 		Account string `json:"account"`
@@ -120,7 +122,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Books:     []map[string]string{},
 	}
 	for _, a := range cfg.Accounts {
-		st.Accounts = append(st.Accounts, account{a.Name, a.Email, a.DisplayName, a.Username, a.Host, a.Port, a.DAVURL, a.SMTPHost, a.SMTPPort, a.AuthBlocked, a.DAVURL != ""})
+		st.Accounts = append(st.Accounts, account{a.Name, a.Email, a.DisplayName, a.Username, a.Host, a.Port, a.DAVURL, a.SMTPHost, a.SMTPPort, a.AuthBlocked, a.DAVURL != "", nonNilSigs(a.Signatures), a.DefaultSignature})
 	}
 	folders, err := s.ws.Mail.Folders()
 	if err != nil {
@@ -757,4 +759,11 @@ func displayName(name string) string {
 		return name[i+1:]
 	}
 	return name
+}
+
+func nonNilSigs(l []config.Signature) []config.Signature {
+	if l == nil {
+		return []config.Signature{}
+	}
+	return l
 }

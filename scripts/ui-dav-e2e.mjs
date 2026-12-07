@@ -25,6 +25,7 @@ const listFiles = async (collection) => {
 };
 const fill = (sel, v) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
 const until = async (fn, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(300); } return false; };
+const key2 = (k) => send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: 27 }).then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: 27 }));
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click()`);
 
 await send('Runtime.enable'); await send('Page.enable');
@@ -106,6 +107,33 @@ await ev("[...document.querySelectorAll('#contact-pane .tool-btn')].find((b) => 
 await click('#dlg-confirm button[value=ok]');
 await until(async () => (await listFiles('Contacts')).length === 0, 15000); await sleep(1500);
 check('deleting removes it on the server and from the list', (await listFiles('Contacts')).length === 0 && !(await ev("document.querySelector('#contact-list').textContent")).includes('Ana Müller'), 'status: ' + await ev("document.querySelector('#status-left').textContent") + ' | pane: ' + (await ev("document.querySelector('#contact-pane').textContent")).slice(0, 80));
+
+// ---------------- signatures ----------------
+await click('.space-btn[data-view=mail]'); await sleep(500);
+await ev("openSettings('signatures')"); await sleep(400);
+check('Settings has a Signatures page that starts empty', /No signatures yet/.test(await ev("document.querySelector('#tab-signatures').textContent")));
+await click('#tab-signatures .adv-actions .tool-btn:not(.primary)'); await sleep(200);
+await ev("(() => { const c = document.querySelector('.sig-card'); const n = c.querySelector('.sig-name'); n.value = 'Formal'; n.dispatchEvent(new Event('input', { bubbles: true })); const t = c.querySelector('textarea'); t.value = 'Olaf Becker\\nCEO, LSE Group\\nlumanet.info'; t.dispatchEvent(new Event('input', { bubbles: true })); })()");
+await click('#tab-signatures .adv-actions .tool-btn:not(.primary)'); await sleep(200);
+await ev("(() => { const c = document.querySelectorAll('.sig-card')[1]; const n = c.querySelector('.sig-name'); n.value = 'Short'; n.dispatchEvent(new Event('input', { bubbles: true })); const t = c.querySelector('textarea'); t.value = 'Olaf'; t.dispatchEvent(new Event('input', { bubbles: true })); })()");
+await click('#tab-signatures .adv-actions .tool-btn.primary'); await sleep(900);
+check('saving works and says so', /Saved/.test(await ev("document.querySelector('#sig-result').textContent")));
+const cfg = JSON.parse(readFileSync(join(TMP, 'home', 'config.json'), 'utf8'));
+check('the signatures are stored in the config with the first one as default', cfg.accounts[0].signatures.length === 2 && cfg.accounts[0].default_signature === 'Formal', JSON.stringify(cfg.accounts[0].signatures));
+await key2('Escape'); await sleep(300);
+await click('#btn-write'); await sleep(500);
+const body0 = await ev("document.querySelector('#comp-body').value");
+check('a new message has the default signature at the end, after the standard "-- " line', body0.endsWith('\n-- \nOlaf Becker\nCEO, LSE Group\nlumanet.info\n') && (await ev("document.querySelector('#comp-sig').value")) === 'Formal', JSON.stringify(body0));
+await ev("document.querySelector('#comp-body').value = 'Hello Ana,\\n\\nsee you Monday.\\n' + document.querySelector('#comp-body').value; document.querySelector('#comp-body').dispatchEvent(new Event('input', { bubbles: true }))");
+await fill('#comp-sig', 'Short');
+const body1 = await ev("document.querySelector('#comp-body').value");
+check('switching the signature replaces it and keeps what I typed', body1.startsWith('Hello Ana,') && body1.endsWith('\n-- \nOlaf\n') && !body1.includes('CEO'), JSON.stringify(body1));
+await fill('#comp-sig', '');
+const body2 = await ev("document.querySelector('#comp-body').value");
+check('choosing None removes the signature', body2.includes('see you Monday.') && !body2.includes('-- ') && !body2.includes('Olaf'), JSON.stringify(body2));
+await fill('#comp-sig', 'Formal'); await fill('#comp-sig', 'Formal');
+check('picking one again adds it exactly once', ((await ev("document.querySelector('#comp-body').value")).match(/-- \n/g) || []).length === 1);
+await click('#comp-discard'); await sleep(300); await click('#dlg-confirm button[value=ok]'); await sleep(300);
 
 // the files on disk follow the server
 const home = join(TMP, 'home', 'test');

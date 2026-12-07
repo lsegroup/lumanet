@@ -181,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/job", s.handleJob)
 	mux.HandleFunc("POST /api/sync", s.handleSync)
 	mux.HandleFunc("POST /api/reindex", s.handleReindex)
+	mux.HandleFunc("POST /api/accounts/signatures", s.handleSignatures)
 	mux.HandleFunc("POST /api/accounts/discover", s.handleDiscover)
 	mux.HandleFunc("POST /api/accounts/test", s.handleAccountTest)
 	mux.HandleFunc("POST /api/accounts", s.handleAccountSave)

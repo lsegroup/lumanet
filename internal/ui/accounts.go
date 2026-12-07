@@ -261,3 +261,74 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"found": true, "result": res})
 }
+
+const (
+	maxSignatures    = 20
+	maxSignatureText = 8 << 10
+)
+
+// handleSignatures replaces the signatures of an account. Plain text only, as the composer is plain text.
+func (s *Server) handleSignatures(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		fail(w, 400, "Demo mode: nothing is saved.")
+		return
+	}
+	var in struct {
+		Account    string             `json:"account"`
+		Signatures []config.Signature `json:"signatures"`
+		Default    string             `json:"default"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&in); err != nil {
+		fail(w, 400, "Bad request.")
+		return
+	}
+	if len(in.Signatures) > maxSignatures {
+		fail(w, 400, "At most 20 signatures per account.")
+		return
+	}
+	seen := map[string]bool{}
+	clean := make([]config.Signature, 0, len(in.Signatures))
+	for _, sg := range in.Signatures {
+		name := strings.TrimSpace(oneLine(sg.Name))
+		text := strings.TrimRight(strings.ReplaceAll(strings.ReplaceAll(sg.Text, "\r\n", "\n"), "\r", "\n"), " \n\t")
+		switch {
+		case name == "" || len([]rune(name)) > 60:
+			fail(w, 400, "Every signature needs a name of up to 60 characters.")
+			return
+		case seen[strings.ToLower(name)]:
+			fail(w, 400, "Two signatures have the same name: "+name+".")
+			return
+		case len(text) > maxSignatureText:
+			fail(w, 400, "The signature “"+name+"” is longer than 8000 characters.")
+			return
+		}
+		seen[strings.ToLower(name)] = true
+		clean = append(clean, config.Signature{Name: name, Text: text})
+	}
+	def := strings.TrimSpace(in.Default)
+	if def != "" && !seen[strings.ToLower(def)] {
+		fail(w, 400, "The default signature does not exist.")
+		return
+	}
+	for _, sg := range clean {
+		if strings.EqualFold(sg.Name, def) {
+			def = sg.Name
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	a := cfg.Find(in.Account)
+	if a == nil {
+		fail(w, 404, "No such account.")
+		return
+	}
+	a.Signatures, a.DefaultSignature = clean, def
+	if err := cfg.Save(); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"saved": len(clean)})
+}

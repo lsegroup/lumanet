@@ -415,3 +415,46 @@ func TestEventAndContactWritesRefusedInDemoMode(t *testing.T) {
 		}
 	}
 }
+
+func TestSignatures(t *testing.T) {
+	p := newPlain(t)
+	if code := p.call("/api/accounts", p.body("work", "secret", false), nil); code != 200 {
+		t.Fatal(code)
+	}
+	post := func(body string) int { return p.call("/api/accounts/signatures", body, nil) }
+	good := `{"account":"work","default":"formal","signatures":[{"name":"formal","text":"Olaf Becker\r\nCEO, LSE Group\r\n+1 555 0100  \r\n\r\n"},{"name":"short","text":"Olaf"}]}`
+	if c := post(good); c != 200 {
+		t.Fatalf("save: %d", c)
+	}
+	var st struct {
+		Accounts []struct {
+			Name             string
+			Signatures       []struct{ Name, Text string }
+			DefaultSignature string
+		}
+	}
+	p.get("/api/state", &st)
+	a := st.Accounts[0]
+	if len(a.Signatures) != 2 || a.DefaultSignature != "formal" || a.Signatures[0].Text != "Olaf Becker\nCEO, LSE Group\n+1 555 0100" {
+		t.Fatalf("stored: %+v (line endings become \\n and trailing blanks are removed)", a)
+	}
+	for what, body := range map[string]string{
+		"unknown account": `{"account":"nobody","signatures":[]}`,
+		"no name":         `{"account":"work","signatures":[{"name":" ","text":"x"}]}`,
+		"duplicate name":  `{"account":"work","signatures":[{"name":"A","text":"x"},{"name":"a","text":"y"}]}`,
+		"unknown default": `{"account":"work","default":"nope","signatures":[{"name":"A","text":"x"}]}`,
+		"too long":        `{"account":"work","signatures":[{"name":"A","text":"` + strings.Repeat("x", 9000) + `"}]}`,
+		"garbage":         `nope`,
+	} {
+		if c := post(body); c == 200 {
+			t.Errorf("%s must be refused", what)
+		}
+	}
+	if c := post(`{"account":"work","signatures":[]}`); c != 200 {
+		t.Fatal("removing all signatures must work")
+	}
+	p.get("/api/state", &st)
+	if len(st.Accounts[0].Signatures) != 0 || st.Accounts[0].DefaultSignature != "" {
+		t.Fatalf("cleared: %+v", st.Accounts[0])
+	}
+}

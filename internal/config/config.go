@@ -16,6 +16,12 @@ import (
 
 const keyringService = "lumanet"
 
+// Signature is a named block of text added to the end of a new message.
+type Signature struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
 type Account struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
@@ -29,6 +35,9 @@ type Account struct {
 	// SMTPHost defaults to Host; SMTPPort defaults to 465 (implicit TLS).
 	SMTPHost string `json:"smtp_host,omitempty"`
 	SMTPPort int    `json:"smtp_port,omitempty"`
+	// Signatures are the account's choices in the composer; DefaultSignature is the name used for new messages.
+	Signatures       []Signature `json:"signatures,omitempty"`
+	DefaultSignature string      `json:"default_signature,omitempty"`
 	// AuthBlocked is set after a failed login and stops all further login
 	// attempts until the user explicitly unblocks the account (LDAP lockout).
 	AuthBlocked bool `json:"auth_blocked,omitempty"`

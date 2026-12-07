@@ -1667,6 +1667,10 @@ async function init() {
 
 init();
 
+// Tell the program that this window is alive; it quits when no window has said so for a while.
+setInterval(() => { fetch('/api/ping', { credentials: 'same-origin' }).catch(() => {}); }, 15000);
+fetch('/api/ping', { credentials: 'same-origin' }).catch(() => {});
+
 
 /* ---------- import contacts ---------- */
 async function openImport() {

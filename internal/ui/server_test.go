@@ -732,3 +732,21 @@ func TestBulkActions(t *testing.T) {
 		}
 	}
 }
+
+func TestHeartbeatQuitsTheServerWhenNoWindowIsLeft(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	if code := h.get("/api/ping", nil); code != 204 {
+		t.Fatalf("ping: %d", code)
+	}
+	if h.srv.lastPing.Load() == 0 {
+		t.Fatal("the heartbeat must be recorded")
+	}
+	h.srv.lastPing.Store(time.Now().Add(-time.Hour).Unix())
+	h.srv.QuitWhenWindowsGone(time.Minute)
+	select {
+	case <-h.srv.quit:
+	case <-time.After(8 * time.Second):
+		t.Fatal("a server whose window sent no heartbeat for an hour must quit")
+	}
+}

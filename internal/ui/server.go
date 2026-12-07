@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lse.group/lumanet/branding"
@@ -36,6 +37,8 @@ type Server struct {
 	ws      *app.Workspace
 	demo    bool
 	session string // value of the session cookie
+
+	lastPing atomic.Int64 // unix seconds of the last heartbeat from a window
 
 	loginMu   sync.Mutex
 	login     string // one-time token in the printed link
@@ -95,6 +98,15 @@ func (s *Server) URL(ln net.Listener) string {
 	return "http://" + ln.Addr().String() + "/?t=" + s.login
 }
 
+// NewURL makes a fresh one-time link (for a second window of the running program).
+func (s *Server) NewURL(ln net.Listener) string {
+	s.loginMu.Lock()
+	s.login, s.loginUsed = randomToken(), false
+	t := s.login
+	s.loginMu.Unlock()
+	return "http://" + ln.Addr().String() + "/?t=" + t
+}
+
 func (s *Server) redeemLogin(v string) bool {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
@@ -142,6 +154,10 @@ func (s *Server) Handler() http.Handler {
 		w.Write(branding.Logo16)
 	})
 	mux.HandleFunc("GET /theme.css", s.handleThemeCSS)
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
+		s.lastPing.Store(time.Now().Unix())
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/messages", s.handleMessages)
 	mux.HandleFunc("GET /api/messages/{id}", s.handleMessage)
@@ -229,4 +245,24 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func fail(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// QuitWhenWindowsGone stops the server when no window has sent a heartbeat for
+// timeout. It only starts counting after the first heartbeat.
+func (s *Server) QuitWhenWindowsGone(timeout time.Duration) {
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-s.quit:
+				return
+			case <-t.C:
+				if last := s.lastPing.Load(); last != 0 && time.Since(time.Unix(last, 0)) > timeout {
+					s.Quit()
+					return
+				}
+			}
+		}
+	}()
 }

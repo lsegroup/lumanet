@@ -43,6 +43,7 @@ func masterAndOverrides(cal *ical.Calendar) (master *ical.Event, overrides []*ic
 }
 
 func eventTimes(ev *ical.Event) (start, end time.Time, allDay bool, err error) {
+	ev = withIANAZones(ev)
 	start, err = ev.DateTimeStart(time.Local)
 	if err != nil {
 		return
@@ -127,7 +128,7 @@ func Expand(e Event, from, to time.Time) ([]Occurrence, error) {
 	replaced := map[int64]bool{}
 	var out []Occurrence
 	for _, ov := range overrides {
-		rid, err := ov.Props.DateTime(ical.PropRecurrenceID, time.Local)
+		rid, err := withIANAZones(ov).Props.DateTime(ical.PropRecurrenceID, time.Local)
 		if err != nil {
 			continue
 		}
@@ -141,7 +142,7 @@ func Expand(e Event, from, to time.Time) ([]Occurrence, error) {
 		}
 	}
 
-	set, err := master.RecurrenceSet(time.Local)
+	set, err := withIANAZones(master).RecurrenceSet(time.Local)
 	if err != nil {
 		return nil, err
 	}

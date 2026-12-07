@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"lse.group/lumanet/internal/auth"
+	"lse.group/lumanet/internal/dav"
 )
 
 type Logf func(format string, args ...any)
@@ -56,7 +57,7 @@ func Sync(ctx context.Context, hc webdav.HTTPClient, davURL, account string, st 
 	if err != nil {
 		return err
 	}
-	principal, err := cl.FindCurrentUserPrincipal(ctx)
+	principal, err := dav.Principal(ctx, hc, davURL, cl.FindCurrentUserPrincipal)
 	if err != nil {
 		return fmt.Errorf("find principal: %w", err)
 	}

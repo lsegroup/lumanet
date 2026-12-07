@@ -282,3 +282,37 @@ a.chip:hover { background: var(--lm-surface-alt); }
 .adv summary { cursor: pointer; color: var(--lm-link); }
 .adv-actions { margin-top: 10px; }
 #accf-intro { margin: 0 0 6px; }
+.imp-src { display: block; padding: 6px 0; }
+.imp-src .small { margin-left: 22px; }
+#imp-result { min-height: 24px; margin-top: 8px; }
+#imp-result .ok { color: var(--lm-success); } #imp-result .bad { color: var(--lm-danger); }
+
+/* ---------- printing ---------- */
+#print-area { display: none; }
+#print-area.measuring { display: block; position: absolute; left: -10000px; top: 0; width: 640px; visibility: hidden; }
+.pr-top { border-bottom: 1px solid #999; margin-bottom: 12px; padding-bottom: 8px; }
+.pr-app { font-size: 10px; color: #666; }
+.pr-top h1 { margin: 6px 0 0; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.pr-sub { color: #555; }
+.pr-meta { display: grid; grid-template-columns: 90px 1fr; gap: 3px 10px; margin: 0 0 14px; font-size: 12px; }
+.pr-meta dt { color: #555; text-align: right; }
+.pr-meta dd { margin: 0; overflow-wrap: anywhere; }
+.pr-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; margin: 0; }
+.pr-frame { width: 100%; border: 0; display: block; }
+.pr-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.pr-table th, .pr-table td { text-align: left; border-bottom: 1px solid #ccc; padding: 3px 6px; vertical-align: top; overflow-wrap: anywhere; }
+.pr-table thead { display: table-header-group; }
+.pr-table tr { break-inside: avoid; }
+@page { margin: 14mm; }
+@media print {
+  html, body { height: auto !important; overflow: visible !important; display: block !important; background: #fff !important; color: #000 !important; font-size: 12px; }
+  body > *:not(#print-area) { display: none !important; }
+  #print-area { display: block !important; color: #000; background: #fff; }
+  #print-area .month { min-height: 0; grid-auto-rows: minmax(70px, auto); }
+  #print-area .ev { background: #eee !important; color: #000 !important; border-left-color: #666 !important; }
+  #print-area .cell, #print-area .dow { color: #000 !important; background: #fff !important; }
+  #print-area .dow { position: static; }
+  #print-area .agenda { max-width: none; }
+  #print-area .card { padding: 0; max-width: none; }
+  #print-area .avatar { display: none; }
+}

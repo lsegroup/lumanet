@@ -24,6 +24,7 @@ import (
 
 	"lse.group/lumanet/internal/app"
 	"lse.group/lumanet/internal/config"
+	"lse.group/lumanet/internal/contacts/thunderbird"
 	"lse.group/lumanet/internal/discover"
 )
 
@@ -322,3 +323,43 @@ func TestDiscoverRefusedInDemoMode(t *testing.T) {
 		t.Fatalf("demo mode: %d", code)
 	}
 }
+
+func TestContactImportEndpointRules(t *testing.T) {
+	p := newPlain(t)
+	p.srv.thunderbirdSources = func() []thunderbird.Source {
+		return []thunderbird.Source{{Label: "Personal Address Book", Path: "/known/abook.sqlite", Count: 3}}
+	}
+	var src struct{ Sources []thunderbird.Source }
+	if code := p.get("/api/contacts/sources", &src); code != 200 || len(src.Sources) != 1 || src.Sources[0].Count != 3 {
+		t.Fatalf("sources: %d %+v", code, src)
+	}
+	// no account with a calendar server yet
+	if code := p.call("/api/contacts/import", `{"source":"file","vcf":"BEGIN:VCARD\nVERSION:3.0\nFN:A\nEMAIL:a@b.c\nEND:VCARD\n"}`, nil); code != 409 {
+		t.Fatalf("without a DAV account: %d", code)
+	}
+	if code := p.call("/api/accounts", p.body("work", "secret", true), nil); code != 200 {
+		t.Fatal(code)
+	}
+	if code := p.call("/api/contacts/import", `{"source":"thunderbird","paths":["/etc/passwd"]}`, nil); code != 400 {
+		t.Fatalf("a path that the scan did not list must be refused, got %d", code)
+	}
+	if code := p.call("/api/contacts/import", `{"source":"file","vcf":"not a vcard at all"}`, nil); code != 400 {
+		t.Fatalf("nothing to import: %d", code)
+	}
+	if code := p.call("/api/contacts/import", `{"source":"nope"}`, nil); code != 400 {
+		t.Fatalf("unknown source: %d", code)
+	}
+	if code := p.call("/api/contacts/import", `garbage`, nil); code != 400 {
+		t.Fatalf("garbage: %d", code)
+	}
+}
+
+func TestContactImportRefusedInDemoMode(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	if code := h.post("/api/contacts/import", `{"source":"file","vcf":"x"}`, lumanetHeader); code != 400 {
+		t.Fatalf("demo: %d", code)
+	}
+}
+
+func (p *plain) get(path string, out any) int { return p.harness.get(path, out) }

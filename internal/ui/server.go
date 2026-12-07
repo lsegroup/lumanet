@@ -23,6 +23,7 @@ import (
 
 	"lse.group/lumanet/branding"
 	"lse.group/lumanet/internal/app"
+	"lse.group/lumanet/internal/contacts/thunderbird"
 	"lse.group/lumanet/internal/discover"
 )
 
@@ -47,6 +48,10 @@ type Server struct {
 
 	// discover finds servers from an email address; tests replace it.
 	discover func(ctx context.Context, email string) (discover.Result, error)
+
+	// thunderbirdSources lists Thunderbird address books; tests replace it.
+	thunderbirdSources func() []thunderbird.Source
+	importMu           sync.Mutex
 
 	sendMu   sync.Mutex
 	rejectMu sync.Mutex
@@ -147,6 +152,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/prefs", s.handlePref)
 	mux.HandleFunc("POST /api/messages/{id}/flags", s.handleFlags)
 	mux.HandleFunc("POST /api/messages/{id}/move", s.handleMove)
+	mux.HandleFunc("GET /api/contacts/sources", s.handleContactSources)
+	mux.HandleFunc("POST /api/contacts/import", s.handleContactImport)
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("GET /api/contacts/{id}", s.handleContact)
 	mux.HandleFunc("GET /api/addresses", s.handleAddresses)

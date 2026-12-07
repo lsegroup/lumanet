@@ -25,7 +25,12 @@ import (
 // Runs the real sync code against a real Radicale process, the same server
 // software as production. Set LUMANET_RADICALE_LIB to a directory containing
 // an installed radicale package to enable it.
-func startRadicale(t *testing.T) string {
+func startRadicale(t *testing.T) string { return startRadicaleRights(t, false) }
+
+// startRadicaleRights starts Radicale; productionRights uses the same rights
+// rules as the LSE mail server: a user may only touch /<user>/ and /<user>/<collection>/,
+// so asking for the root of the DAV address is forbidden.
+func startRadicaleRights(t *testing.T, productionRights bool) string {
 	lib := os.Getenv("LUMANET_RADICALE_LIB")
 	if lib == "" {
 		t.Skip("LUMANET_RADICALE_LIB not set")
@@ -48,6 +53,11 @@ func startRadicale(t *testing.T) string {
 		"--auth-htpasswd-filename", filepath.Join(dir, "users"),
 		"--auth-htpasswd-encryption", "plain",
 		"--logging-level", "warning")
+	if productionRights {
+		rights := filepath.Join(dir, "rights")
+		os.WriteFile(rights, []byte("[principal]\nuser: .+\ncollection: {user}\npermissions: RW\n\n[calendars]\nuser: .+\ncollection: {user}/[^/]+\npermissions: RrWw\n"), 0o600)
+		cmd.Args = append(cmd.Args, "--rights-type", "from_file", "--rights-file", rights)
+	}
 	cmd.Env = append(os.Environ(), "PYTHONPATH="+lib)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -205,5 +215,94 @@ func TestRadicaleEndToEnd(t *testing.T) {
 	if _, err := calendar.Create(ctx, bad, base, "test", ws.Calendar,
 		calendar.NewEvent{Calendar: "Work", Title: "x", Start: start, End: start.Add(time.Hour)}, logf); err == nil || !errors.Is(err, auth.ErrRejected) {
 		t.Fatalf("create with wrong password: want ErrRejected, got %v", err)
+	}
+}
+
+// The LSE server forbids PROPFIND on the DAV root (403); the client must still find the calendar.
+func TestRadicaleWithPerUserRightsFindsCalendarWithoutRootAccess(t *testing.T) {
+	base := startRadicaleRights(t, true)
+	t.Setenv("LUMANET_HOME", t.TempDir())
+	t.Setenv("LUMANET_PASSWORD_TEST", "s3cret")
+
+	req, _ := http.NewRequest("PROPFIND", base, nil)
+	req.SetBasicAuth("tester", "s3cret")
+	req.Header.Set("Depth", "0")
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 403 {
+		t.Fatalf("test setup: the root must be forbidden like on the real server, got %v %v", resp, err)
+	}
+	davDo(t, "MKCALENDAR", base+"tester/Calendar/", "application/xml",
+		`<?xml version="1.0"?><C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop><D:displayname>Calendar</D:displayname>`+
+			`<C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set></D:prop></D:set></C:mkcalendar>`)
+	davDo(t, "PUT", base+"tester/Calendar/rec1.ics", "text/calendar", recurring)
+
+	ws, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	acct := config.Account{Name: "test", Username: "tester", DAVURL: base}
+	if err := ws.SyncAccount(context.Background(), acct, What{Calendar: true, Contacts: true}, func(string, ...any) {}); err != nil {
+		t.Fatalf("sync against a server with per-user rights: %v", err)
+	}
+	cands, _ := ws.Calendar.Candidates("test", time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	if occ, _ := calendar.Agenda(cands, time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)); len(occ) != 3 {
+		t.Fatalf("want 3 daily occurrences, got %d", len(occ))
+	}
+}
+
+// Importing contacts into an account that has no address book yet (the LSE server
+// case): the book is created on the server, duplicates are skipped, a second
+// import changes nothing, and the contacts are kept as .vcf files.
+func TestImportContactsCreatesTheBookAndSkipsDuplicates(t *testing.T) {
+	base := startRadicaleRights(t, true)
+	t.Setenv("LUMANET_HOME", t.TempDir())
+	t.Setenv("LUMANET_PASSWORD_TEST", "s3cret")
+	ws, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	acct := config.Account{Name: "test", Username: "tester", DAVURL: base}
+	hc, _ := DAVHTTP(acct)
+	ctx := context.Background()
+	logf := func(string, ...any) {}
+
+	vcf := "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana Müller\r\nEMAIL:ana@example.org\r\nTEL;TYPE=CELL:+1 555 0111\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana Mueller (again)\r\nEMAIL:ANA@example.org\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nN:Becker;Olaf;;;\r\nFN:Olaf Becker\r\nEMAIL:olaf@example.net\r\nORG:LSE Group\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:no name and no email\r\nEND:VCARD\r\n"
+	cards, bad := contacts.ParseVCards(strings.NewReader(vcf))
+	if len(cards) != 4 || bad != 0 {
+		t.Fatalf("parse: %d cards, %d bad", len(cards), bad)
+	}
+	res, err := contacts.Import(ctx, hc, base, "test", "Contacts", ws.Contacts, cards, logf)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if res.Added != 2 || res.Skipped != 1 || res.Bad != 1 || len(res.Failed) != 0 || res.Book != "Contacts" {
+		t.Fatalf("result: %+v", res)
+	}
+	found, _ := ws.Contacts.Search(contacts.Query{Account: "test", Text: "müller"})
+	if len(found) != 1 || found[0].Emails != "ana@example.org" || !strings.Contains(found[0].Phones, "555 0111") {
+		t.Fatalf("imported contact: %+v", found)
+	}
+	files, _ := filepath.Glob(filepath.Join(ws.Layout.Addressbook("test"), "Contacts", "*.vcf"))
+	if len(files) != 2 {
+		t.Fatalf("contacts must be kept as .vcf files, got %d", len(files))
+	}
+	again, err := contacts.Import(ctx, hc, base, "test", "Contacts", ws.Contacts, cards, logf)
+	if err != nil || again.Added != 0 || again.Skipped != 3 {
+		t.Fatalf("a second import must add nothing: %+v %v", again, err)
+	}
+	// and they really are on the server: a fresh index finds them through a sync
+	if err := ws.Reindex(acct, What{Contacts: true}, logf); err != nil {
+		t.Fatal(err)
+	}
+	ws.Contacts.ResetAccount("test")
+	if err := ws.SyncAccount(ctx, acct, What{Contacts: true}, logf); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := ws.Contacts.Search(contacts.Query{Account: "test"}); len(all) != 2 {
+		t.Fatalf("after a clean sync from the server: %d contacts", len(all))
 	}
 }

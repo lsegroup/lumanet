@@ -10,6 +10,7 @@
 // any console error, and saves screenshots.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -49,6 +50,7 @@ ws.onmessage = (m) => {
     const text = msg.params.entry.text;
     // The negative tests below deliberately trigger HTTP 400 answers; anything else is a problem.
     if (/status of 400 \(Bad Request\)/.test(text)) return;
+    if (/tracker\.example.*Content Security Policy/.test(text)) return; // the blocked tracking pixel: the privacy protection working
     problems.push('log: ' + text + ' ' + (msg.params.entry.url || ''));
   }
 };
@@ -116,6 +118,42 @@ const msg = await ev(`(() => { const f = document.querySelector('#message-pane i
 check('HTML message opens in a sandboxed frame without scripts', msg.sandbox === 'allow-popups allow-popups-to-escape-sandbox' && msg.embedded, JSON.stringify(msg));
 check('remote content notice shown', /blocked/i.test(msg.notice || ''));
 await shot('2-message');
+
+// ---- printing: a real PDF from the browser engine ----
+const pdfText = async (name) => {
+  const r = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
+  const f = join(SHOTS, name + '.pdf');
+  writeFileSync(f, Buffer.from(r.result.data, 'base64'));
+  const text = execFileSync('pdftotext', ['-layout', f, '-']).toString();
+  const pages = Number((execFileSync('pdfinfo', [f]).toString().match(/Pages:\s+(\d+)/) || [0, 0])[1]);
+  return { text, pages };
+};
+await ev("window.print = () => { window.__printed = (window.__printed || 0) + 1; }; window.__printed = 0");
+await ev("(async () => { await printCurrent(); })()");
+await sleep(900);
+check('Print on an open HTML message calls the print dialog', (await ev('window.__printed')) === 1);
+let pdf = await pdfText('print-message');
+check('the printed message has subject, sender and the HTML body', pdf.text.includes('This week: Go 1.27 tips') && pdf.text.includes('Dev Weekly') && pdf.text.includes('Top stories this week') && pdf.text.includes('Read the full issue'), pdf.text.replace(/\s+/g, ' ').slice(0, 300));
+check('the printout contains none of the application (menus, search, folders)', !/Search all mail|All mail \(all accounts\)|Message\s+Tools|Syncing/.test(pdf.text), pdf.text.replace(/\s+/g, ' ').slice(0, 200));
+// a very long HTML message must run over several pages and keep its last line
+await ev(`(() => { const rows = Array.from({ length: 160 }, (_, i) => '<p>Paragraph number ' + i + ' of the long message.</p>').join('') + '<p>THE-VERY-LAST-LINE</p>';
+  state.mail.shown = { ...state.mail.shown, frame: '<!doctype html><html><body style="margin:12px">' + rows + '</body></html>' }; })()`);
+await ev('$("#print-area").replaceChildren()');
+await ev("(async () => { await printCurrent(); })()");
+await sleep(1200);
+pdf = await pdfText('print-long-message');
+check('a long HTML message is printed in full over several pages', pdf.pages >= 3 && pdf.text.includes('Paragraph number 0 ') && pdf.text.includes('THE-VERY-LAST-LINE'), `${pdf.pages} pages`);
+await ev('$("#print-area").replaceChildren()');
+await ev("document.querySelector('.msg-actions .tool-btn')"); // keep the pane as is
+// the message list when nothing is open
+await ev("(() => { state.mail.sel = new Set(); paintSelection(); showSelection(); })()");
+await ev("(async () => { await printCurrent(); })()");
+await sleep(500);
+pdf = await pdfText('print-list');
+check('with nothing open, Print prints the message list', pdf.text.includes('Message list') && pdf.text.includes('Dev Weekly') && pdf.text.includes('This week: Go 1.27'), pdf.text.replace(/\s+/g, ' ').slice(0, 200));
+await ev('$("#print-area").replaceChildren()');
+await ev("document.querySelector('#message-list .row').click()");
+await sleep(600);
 
 // ---- columns, sorting, attachment column, saved settings ----
 await ev("(() => { const s = document.querySelector('#mail-search'); s.value = ''; s.dispatchEvent(new Event('input')); })()");
@@ -392,6 +430,11 @@ await sleep(700);
 check('agenda view lists events', (await ev("document.querySelectorAll('.agenda .ev').length")) > 5);
 await shot('6b-agenda-dark');
 
+await ev("(async () => { await printCurrent(); })()");
+await sleep(500);
+pdf = await pdfText('print-calendar');
+check('the calendar view prints with its month title and events', /[A-Z][a-z]{2} \d+ – [A-Z][a-z]{2} \d+, 20\d\d/.test(pdf.text) && pdf.text.includes('Board meeting'), pdf.text.replace(/\s+/g, ' ').slice(0, 200));
+await ev('$("#print-area").replaceChildren()');
 // ---- address book ----
 await ev("document.querySelector('.space-btn[data-view=contacts]').click()");
 await sleep(900);
@@ -401,6 +444,16 @@ await sleep(600);
 const card = await ev("({ name: document.querySelector('.card h2')?.textContent, dl: document.querySelector('.card dl')?.textContent })");
 check('contact card is shown', !!card.name && /@/.test(card.dl), JSON.stringify(card));
 await shot('7-contacts-dark');
+await ev("(async () => { await printCurrent(); })()");
+await sleep(500);
+pdf = await pdfText('print-contact');
+check('a contact card prints with name and email', pdf.text.includes('Alex Morgan') && pdf.text.includes('alex@northwind.example') && !/Search contacts/.test(pdf.text), pdf.text.replace(/\s+/g, ' ').slice(0, 200));
+await ev('$("#print-area").replaceChildren()');
+await ev("document.querySelector('#btn-import').click()");
+await sleep(600);
+check('Import… opens the import dialog (demo mode: nothing can be imported)', await ev("document.querySelector('#dlg-import').open"));
+await key('Escape', 'Escape', 27);
+
 
 // ---- settings page ----
 await ev("[...document.querySelectorAll('#menubar .menu-btn')].find((b) => b.textContent === 'Tools').click()");

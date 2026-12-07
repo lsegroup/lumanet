@@ -98,11 +98,8 @@ func (w *Workspace) SyncAccount(ctx context.Context, acct config.Account, what W
 		return nil
 	}
 
-	if what.Mail {
-		if err := keep("mail", w.syncMail(ctx, acct, pw, logf)); err != nil {
-			return err
-		}
-	}
+	// Calendar and contacts are small and quick: they go first, so they are never stuck
+	// behind a mail download that can take hours.
 	if acct.DAVURL != "" && (what.Calendar || what.Contacts) {
 		if err := w.Layout.Ensure(acct.Name); err != nil {
 			return err
@@ -117,6 +114,11 @@ func (w *Workspace) SyncAccount(ctx context.Context, acct config.Account, what W
 			if err := keep("contacts", contacts.Sync(ctx, hc, acct.DAVURL, acct.Name, w.Contacts, logf)); err != nil {
 				return err
 			}
+		}
+	}
+	if what.Mail {
+		if err := keep("mail", w.syncMail(ctx, acct, pw, logf)); err != nil {
+			return err
 		}
 	}
 	return errors.Join(errs...)

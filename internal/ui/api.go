@@ -132,7 +132,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	cols, _ := s.ws.Calendar.Collections("")
 	for _, c := range cols {
-		st.Calendars = append(st.Calendars, map[string]string{"account": c.Account, "name": c.Name, "href": c.Href, "color": c.Color})
+		st.Calendars = append(st.Calendars, map[string]string{"account": c.Account, "name": displayName(c.Name), "href": c.Href, "color": c.Color})
 	}
 	books, _ := s.ws.Contacts.Books("")
 	for _, b := range books {
@@ -266,7 +266,7 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 	cols, _ := s.ws.Calendar.Collections("")
 	names, colors := map[string]string{}, map[string]string{}
 	for _, c := range cols {
-		names[c.Account+c.Href], colors[c.Account+c.Href] = c.Name, c.Color
+		names[c.Account+c.Href], colors[c.Account+c.Href] = displayName(c.Name), c.Color
 	}
 	type item struct {
 		Account  string `json:"account"`
@@ -742,4 +742,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		names = append(names, a)
 	}
 	writeJSON(w, 200, map[string]any{"done": done, "failed": failed, "accounts": names})
+}
+
+// displayName shows "Calendar" for a calendar whose server-side name is the path "user@host/Calendar".
+func displayName(name string) string {
+	if i := strings.LastIndex(name, "/"); i >= 0 && i < len(name)-1 {
+		return name[i+1:]
+	}
+	return name
 }

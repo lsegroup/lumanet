@@ -76,6 +76,7 @@
 
     <section id="view-contacts" class="view" hidden>
       <div class="toolbar">
+        <button id="btn-import" class="tool-btn" title="Add contacts from a file or from Thunderbird">Import…</button>
         <div class="search"><input id="contact-search" type="search" autocomplete="off" spellcheck="false" placeholder="Search contacts by name, company, email or phone"></div>
       </div>
       <div class="panes contacts-panes">
@@ -216,6 +217,19 @@
         <button type="button" id="accf-cancel" class="tool-btn">Cancel</button>
         <button type="button" id="accf-save" class="tool-btn primary">Add account</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-import" aria-labelledby="imp-title" class="wide">
+    <form method="dialog">
+      <h2 id="imp-title">Import contacts</h2>
+      <p class="muted">Contacts are added to your address book on the server, and kept as files on this computer. Contacts you already have are skipped, so importing twice is safe.</p>
+      <div class="group"><h4>From Thunderbird on this computer</h4><div id="imp-tb" class="muted">Looking…</div></div>
+      <div class="group"><h4>From a vCard file (.vcf)</h4>
+        <input type="file" id="imp-file" accept=".vcf,text/vcard,text/x-vcard">
+      </div>
+      <div id="imp-result" role="status" aria-live="polite"></div>
+      <div class="dlg-actions"><button type="button" id="imp-go" class="tool-btn primary">Import</button><button class="tool-btn" value="close">Close</button></div>
     </form>
   </dialog>
 

@@ -3,8 +3,11 @@
 package dav
 
 import (
+	"context"
 	"crypto/tls"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -50,4 +53,33 @@ func (g *guardedClient) Do(req *http.Request) (*http.Response, error) {
 		return nil, auth.ErrRejected
 	}
 	return resp, nil
+}
+
+// Username returns the login name of a client made by NewHTTPClient.
+func Username(hc webdav.HTTPClient) string {
+	if g, ok := hc.(*guardedClient); ok {
+		return g.user
+	}
+	return ""
+}
+
+// Principal finds the user's principal path. Servers that only allow access to
+// each user's own folder (Radicale with a per-user rights file) answer 403 or
+// 404 for the root lookup; then the principal is the user's own folder under
+// the DAV address, e.g. /radicale/<user>/.
+func Principal(ctx context.Context, hc webdav.HTTPClient, davURL string, find func(context.Context) (string, error)) (string, error) {
+	p, err := find(ctx)
+	if err == nil {
+		return p, nil
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "403") && !strings.Contains(msg, "404") {
+		return "", err
+	}
+	u, perr := url.Parse(davURL)
+	user := Username(hc)
+	if perr != nil || user == "" {
+		return "", err
+	}
+	return strings.TrimSuffix(u.Path, "/") + "/" + url.PathEscape(user) + "/", nil
 }

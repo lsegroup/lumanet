@@ -26,6 +26,7 @@ type Outgoing struct {
 	InReplyTo   string
 	References  []string
 	Attachments []send.Attachment
+	Inline      []send.Inline
 }
 
 const maxRecipients = 100
@@ -39,6 +40,35 @@ func parseList(label, s string) ([]*mail.Address, error) {
 		return nil, fmt.Errorf("%s: %v", label, err)
 	}
 	return list, nil
+}
+
+// SaveDraft stores the message as a draft: it is queued for the server's Drafts
+// folder and nothing is sent. Recipients are optional.
+func (w *Workspace) SaveDraft(a config.Account, o Outgoing) (string, error) {
+	to, err := parseList("To", o.To)
+	if err != nil {
+		return "", err
+	}
+	cc, err := parseList("Cc", o.Cc)
+	if err != nil {
+		return "", err
+	}
+	bcc, err := parseList("Bcc", o.Bcc)
+	if err != nil {
+		return "", err
+	}
+	m := send.Message{
+		Draft: true, From: mail.Address{Name: a.DisplayName, Address: a.Email}, To: to, Cc: cc, Bcc: bcc,
+		Subject: o.Subject, Body: o.Body, HTML: o.HTML, Inline: o.Inline, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
+	}
+	raw, id, err := send.Build(m, time.Now())
+	if err != nil {
+		return "", err
+	}
+	if err := w.Mail.QueueAppendKind(a.Name, "draft", raw); err != nil {
+		return "", fmt.Errorf("The draft could not be saved: %w", err)
+	}
+	return id, nil
 }
 
 // RedirectMail sends an existing message on to new recipients, unchanged apart
@@ -103,7 +133,7 @@ func (w *Workspace) SendMail(ctx context.Context, a config.Account, o Outgoing) 
 	}
 	m := send.Message{
 		From: mail.Address{Name: a.DisplayName, Address: a.Email}, To: to, Cc: cc, Bcc: bcc,
-		Subject: o.Subject, Body: o.Body, HTML: o.HTML, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
+		Subject: o.Subject, Body: o.Body, HTML: o.HTML, Inline: o.Inline, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
 	}
 	raw, id, err := send.Build(m, time.Now())
 	if err != nil {

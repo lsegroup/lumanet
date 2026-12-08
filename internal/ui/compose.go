@@ -9,35 +9,86 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"lse.group/lumanet/branding"
 	"lse.group/lumanet/internal/app"
 	"lse.group/lumanet/internal/config"
 	"lse.group/lumanet/internal/mail/send"
 )
 
 type sendInput struct {
-	Account     string   `json:"account"`
-	To          string   `json:"to"`
-	Cc          string   `json:"cc"`
-	Bcc         string   `json:"bcc"`
-	Subject     string   `json:"subject"`
-	Body        string   `json:"body"`
-	HTML        string   `json:"html"`
-	InReplyTo   string   `json:"inReplyTo"`
-	References  []string `json:"references"`
-	Attachments []struct {
-		Name string `json:"name"`
-		Data string `json:"data"` // base64
-	} `json:"attachments"`
+	Account     string           `json:"account"`
+	To          string           `json:"to"`
+	Cc          string           `json:"cc"`
+	Bcc         string           `json:"bcc"`
+	Subject     string           `json:"subject"`
+	Body        string           `json:"body"`
+	HTML        string           `json:"html"`
+	InReplyTo   string           `json:"inReplyTo"`
+	References  []string         `json:"references"`
+	Attachments []sendAttachment `json:"attachments"`
+}
+
+type sendAttachment struct {
+	Name string `json:"name"`
+	Data string `json:"data"` // base64
 }
 
 const (
 	maxAttachments     = 20
 	maxAttachmentTotal = 20 << 20 // most servers refuse more than 20-25 MB per message
 )
+
+// decodeAttachments checks and decodes the files of a message; on failure it has already answered.
+func decodeAttachments(w http.ResponseWriter, in []sendAttachment) ([]send.Attachment, bool) {
+	if len(in) > maxAttachments {
+		fail(w, 400, fmt.Sprintf("At most %d attachments.", maxAttachments))
+		return nil, false
+	}
+	var files []send.Attachment
+	total := 0
+	for _, a := range in {
+		data, err := base64.StdEncoding.DecodeString(a.Data)
+		if err != nil {
+			fail(w, 400, "An attachment could not be read.")
+			return nil, false
+		}
+		if total += len(data); total > maxAttachmentTotal {
+			fail(w, 413, "The attachments are larger than 20 MB in total. Most mail servers refuse that; send fewer or smaller files.")
+			return nil, false
+		}
+		files = append(files, send.Attachment{Name: SafeFilename(a.Name), Data: data})
+	}
+	return files, true
+}
+
+// brandSrcRe finds the company logo in a message: the editor shows it from the
+// local server (/brand/...), but a recipient needs it inside the message.
+var brandSrcRe = regexp.MustCompile(`src="/brand/(lse-logo-\d+\.png)"`)
+
+// embedBrandImages replaces those local logo links with cid: references and
+// returns the images to attach. Only files that are built into lumanet qualify.
+func embedBrandImages(html string) (string, []send.Inline) {
+	var inline []send.Inline
+	seen := map[string]bool{}
+	out := brandSrcRe.ReplaceAllStringFunc(html, func(m string) string {
+		name := brandSrcRe.FindStringSubmatch(m)[1]
+		data, err := branding.FS.ReadFile(name)
+		if err != nil {
+			return m
+		}
+		if !seen[name] {
+			seen[name] = true
+			inline = append(inline, send.Inline{CID: name + "@lumanet", Name: name, Data: data})
+		}
+		return `src="cid:` + name + `@lumanet"`
+	})
+	return out, inline
+}
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if s.demo {
@@ -49,23 +100,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Bad request.")
 		return
 	}
-	var files []send.Attachment
-	total := 0
-	if len(in.Attachments) > maxAttachments {
-		fail(w, 400, fmt.Sprintf("At most %d attachments.", maxAttachments))
+	files, ok := decodeAttachments(w, in.Attachments)
+	if !ok {
 		return
-	}
-	for _, a := range in.Attachments {
-		data, err := base64.StdEncoding.DecodeString(a.Data)
-		if err != nil {
-			fail(w, 400, "An attachment could not be read.")
-			return
-		}
-		if total += len(data); total > maxAttachmentTotal {
-			fail(w, 413, "The attachments are larger than 20 MB in total. Most mail servers refuse that; send fewer or smaller files.")
-			return
-		}
-		files = append(files, send.Attachment{Name: SafeFilename(a.Name), Data: data})
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -87,8 +124,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.sendMu.Unlock()
 
+	html, inline := embedBrandImages(in.HTML)
 	id, err := s.ws.SendMail(r.Context(), *acct, app.Outgoing{
-		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body, HTML: in.HTML,
+		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body, HTML: html, Inline: inline,
 		InReplyTo: in.InReplyTo, References: in.References, Attachments: files,
 	})
 	switch {
@@ -292,4 +330,44 @@ func (s *Server) handleRedirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]string{"messageId": msgID})
+}
+
+// handleDraft saves the message being written to the server's Drafts folder.
+func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		fail(w, 400, "Demo mode: nothing is saved.")
+		return
+	}
+	var in sendInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20)).Decode(&in); err != nil {
+		fail(w, 400, "Bad request.")
+		return
+	}
+	files, ok := decodeAttachments(w, in.Attachments)
+	if !ok {
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	acct := cfg.Find(in.Account)
+	if acct == nil {
+		fail(w, 404, "No such account.")
+		return
+	}
+	html, inline := embedBrandImages(in.HTML)
+	id, err := s.ws.SaveDraft(*acct, app.Outgoing{
+		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body, HTML: html, Inline: inline,
+		InReplyTo: in.InReplyTo, References: in.References, Attachments: files,
+	})
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	s.startJob("sync", func(logf func(string, ...any)) {
+		s.ws.SyncAccounts(context.Background(), cfg, acct.Name, app.What{Mail: true}, logf)
+	})
+	writeJSON(w, 200, map[string]string{"messageId": id})
 }

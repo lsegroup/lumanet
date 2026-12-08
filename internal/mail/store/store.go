@@ -128,6 +128,7 @@ func migrate(db *sql.DB) error {
 		{"messages", "has_attach", "INTEGER NOT NULL DEFAULT -1"}, // -1 unknown, 0 no, 1 yes
 		{"folders", "modseq", "INTEGER NOT NULL DEFAULT 0"},
 		{"folders", "special", "TEXT NOT NULL DEFAULT ''"},
+		{"append_queue", "kind", "TEXT NOT NULL DEFAULT 'sent'"}, // sent | draft
 	} {
 		rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, m.table)
 		if err != nil {
@@ -411,17 +412,23 @@ func (s *Store) Folders() ([]FolderInfo, error) {
 // PendingAppend is a sent message waiting to be saved to the server's Sent folder.
 type PendingAppend struct {
 	ID      int64
+	Kind    string // "sent" or "draft": which server folder it goes to
 	Raw     []byte
 	Created time.Time
 }
 
 func (s *Store) QueueAppend(account string, raw []byte) error {
-	_, err := s.db.Exec(`INSERT INTO append_queue (account, raw, created) VALUES (?, ?, ?)`, account, raw, time.Now().Unix())
+	return s.QueueAppendKind(account, "sent", raw)
+}
+
+// QueueAppendKind queues a message for the server's Sent ("sent") or Drafts ("draft") folder.
+func (s *Store) QueueAppendKind(account, kind string, raw []byte) error {
+	_, err := s.db.Exec(`INSERT INTO append_queue (account, kind, raw, created) VALUES (?, ?, ?, ?)`, account, kind, raw, time.Now().Unix())
 	return err
 }
 
 func (s *Store) PendingAppends(account string) ([]PendingAppend, error) {
-	rows, err := s.db.Query(`SELECT id, raw, created FROM append_queue WHERE account = ? ORDER BY id`, account)
+	rows, err := s.db.Query(`SELECT id, kind, raw, created FROM append_queue WHERE account = ? ORDER BY id`, account)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +437,7 @@ func (s *Store) PendingAppends(account string) ([]PendingAppend, error) {
 	for rows.Next() {
 		var p PendingAppend
 		var created int64
-		if err := rows.Scan(&p.ID, &p.Raw, &created); err != nil {
+		if err := rows.Scan(&p.ID, &p.Kind, &p.Raw, &created); err != nil {
 			return nil, err
 		}
 		p.Created = time.Unix(created, 0)

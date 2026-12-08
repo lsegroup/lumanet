@@ -357,3 +357,25 @@ func TestBuildRedirect(t *testing.T) {
 		t.Error("no recipients must fail")
 	}
 }
+
+func TestBuildDraftWithoutRecipientsAndInlineImage(t *testing.T) {
+	if _, _, err := Build(Message{From: mail.Address{Address: "ana@example.org"}, Subject: "x", Body: "y"}, time.Now()); err == nil {
+		t.Fatal("a message without recipients must fail")
+	}
+	raw, _, err := Build(Message{
+		Draft: true, From: mail.Address{Address: "ana@example.org"}, Subject: "Draft", Body: "Hello", HTML: `<div>Hello <img src="cid:logo.png@lumanet"></div>`,
+		Inline: []Inline{{CID: "logo.png@lumanet", Name: "logo.png", Data: []byte{137, 80, 78, 71, 13, 10, 26, 10}}},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{"Content-Id: <logo.png@lumanet>", "Content-Disposition: inline", "text/html", "text/plain", "image/png"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "\r\nTo:") {
+		t.Error("a draft without recipients has no To header")
+	}
+}

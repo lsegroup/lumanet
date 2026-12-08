@@ -247,7 +247,7 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 	cfg, _ := config.Load()
 	var trusted []string
 	if cfg != nil {
-		trusted = trustedDomains(cfg.Prefs)
+		trusted = append(trustedDomains(cfg.Prefs), ownDomains(cfg.Accounts)...)
 	}
 	for _, d := range body.RemoteDomains {
 		resp.Remote = append(resp.Remote, struct {

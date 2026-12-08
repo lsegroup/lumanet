@@ -505,12 +505,20 @@ func toMessage(account, folder string, b *imapclient.FetchMessageBuffer) store.M
 }
 
 func findSent(boxes []*imap.ListData) string {
+	return findBox(boxes, imap.MailboxAttrSent, "sent", "sent items", "sent messages", "inbox.sent")
+}
+
+func findDrafts(boxes []*imap.ListData) string {
+	return findBox(boxes, imap.MailboxAttrDrafts, "drafts", "draft", "inbox.drafts")
+}
+
+func findBox(boxes []*imap.ListData, attr imap.MailboxAttr, names ...string) string {
 	for _, b := range boxes {
-		if slices.Contains(b.Attrs, imap.MailboxAttrSent) {
+		if slices.Contains(b.Attrs, attr) {
 			return b.Mailbox
 		}
 	}
-	for _, want := range []string{"sent", "sent items", "sent messages", "inbox.sent"} {
+	for _, want := range names {
 		for _, b := range boxes {
 			if strings.ToLower(b.Mailbox) == want {
 				return b.Mailbox
@@ -520,21 +528,27 @@ func findSent(boxes []*imap.ListData) string {
 	return ""
 }
 
-// appendQueued uploads messages sent from lumanet to the server's Sent folder
-// (an SMTP submission server does not keep a copy). The normal download that
-// follows then brings them into the local Sent mbox, so they are stored once.
+// appendQueued uploads messages written in lumanet to the server: sent ones to
+// the Sent folder (an SMTP submission server does not keep a copy) and drafts
+// to the Drafts folder. The normal download that follows brings them into the
+// local mbox, so they are stored once.
 func appendQueued(c *imapclient.Client, account string, boxes []*imap.ListData, st *store.Store, logf Logf) error {
 	items, err := st.PendingAppends(account)
 	if err != nil || len(items) == 0 {
 		return err
 	}
-	sent := findSent(boxes)
-	if sent == "" {
-		logf("%s: no Sent folder found on the server, %d sent message(s) were not saved there", account, len(items))
-		return nil
-	}
+	sent, drafts := findSent(boxes), findDrafts(boxes)
+	saved := map[string]int{}
 	for _, it := range items {
-		cmd := c.Append(sent, int64(len(it.Raw)), &imap.AppendOptions{Flags: []imap.Flag{imap.FlagSeen}, Time: it.Created})
+		dest, flags := sent, []imap.Flag{imap.FlagSeen}
+		if it.Kind == "draft" {
+			dest, flags = drafts, []imap.Flag{imap.FlagSeen, imap.FlagDraft}
+		}
+		if dest == "" {
+			logf("%s: no folder for a %s message found on the server, it stays queued", account, it.Kind)
+			continue
+		}
+		cmd := c.Append(dest, int64(len(it.Raw)), &imap.AppendOptions{Flags: flags, Time: it.Created})
 		if _, err := cmd.Write(it.Raw); err != nil {
 			return err
 		}
@@ -547,8 +561,14 @@ func appendQueued(c *imapclient.Client, account string, boxes []*imap.ListData, 
 		if err := st.DeleteAppend(it.ID); err != nil {
 			return err
 		}
+		saved[it.Kind]++
 	}
-	logf("%s: saved %d sent message(s) to %q", account, len(items), sent)
+	if saved["sent"] > 0 {
+		logf("%s: saved %d sent message(s) to %q", account, saved["sent"], sent)
+	}
+	if saved["draft"] > 0 {
+		logf("%s: saved %d draft(s) to %q", account, saved["draft"], drafts)
+	}
 	return nil
 }
 

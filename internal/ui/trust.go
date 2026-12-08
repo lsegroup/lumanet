@@ -5,6 +5,8 @@ package ui
 import (
 	"regexp"
 	"strings"
+
+	"lse.group/lumanet/internal/config"
 )
 
 // trustPref is the preference that holds the trusted sources, one domain per line.
@@ -70,4 +72,18 @@ func imageSources(mode string, remote, trusted []string, sender string) (csp, st
 		return strings.Join(hosts, " "), imagesTrusted
 	}
 	return strings.Join(hosts, " "), imagesPartial
+}
+
+// ownDomains are the domains of the user's own accounts; they are always trusted.
+func ownDomains(accounts []config.Account) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, a := range accounts {
+		d := strings.ToLower(a.Email[strings.LastIndex(a.Email, "@")+1:])
+		if domainRe.MatchString(d) && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }

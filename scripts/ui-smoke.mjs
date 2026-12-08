@@ -140,11 +140,12 @@ const tr = await ev(`(() => ({ srcdoc: document.querySelector('#message-pane ifr
 check('trusting an image source loads its images at once and remembers it', /img-src data: https:\/\/tracker\.example http:\/\/tracker\.example;/.test(tr.srcdoc) && /trusted sources/.test(tr.notice) && tr.list.includes('tracker.example'), JSON.stringify({ notice: tr.notice, list: tr.list }));
 await ev("openSettings('trusted')");
 await sleep(300);
+check('your own account domains are listed as always trusted', await ev("/always trusted/.test(document.querySelector('#tab-trusted').textContent) && ownDomains().length > 0"));
 check('Settings has a Trusted sources tab listing the domain', await ev("document.querySelector('#tab-trusted')?.textContent.includes('tracker.example') && !document.querySelector('#tab-trusted').hidden"));
 await ev("document.querySelector('#trust-add').value = 'news.example.org'; document.querySelector('#tab-trusted .tool-btn.primary').click()");
 await sleep(600);
 check('a domain can be added there', await ev("trustedList().includes('news.example.org')"));
-await ev("[...document.querySelectorAll('#tab-trusted tbody tr')].forEach((r) => r.querySelector('button').click())");
+await ev("[...document.querySelectorAll('#tab-trusted tbody tr')].forEach((r) => r.querySelector('button')?.click())");
 await sleep(800);
 check('and removed again', await ev('trustedList().length === 0'));
 await ev("document.querySelector('#dlg-settings').close()");
@@ -472,6 +473,44 @@ check('Discard of a changed message asks first', await ev("document.querySelecto
 await ev("document.querySelector('#dlg-confirm button[value=ok]').click()");
 await sleep(400);
 check('confirming Discard closes the composer', !(await ev("document.querySelector('#dlg-compose').open")));
+
+// ---- composer: top bar order, Draft, signature never added on its own, typing ----
+check('the Mail tab has a New message button', (await ev("document.querySelector('#btn-write').textContent")) === 'New message');
+await ev(`state.accounts.forEach((a) => { a.signatures = [{ name: 'HTML', text: '<table cellpadding="0" cellspacing="0"><tr><td id="sigdiv" width="1" style="background:#1a5fad"></td><td><img src="{{LSE_Group_Corporation}}" width="100"></td></tr></table>' }, { name: 'Plain', text: 'Ana\\nCTO' }]; a.defaultSignature = 'HTML'; })`);
+await ev("document.querySelector('#btn-write').click()");
+await sleep(400);
+const order = await ev(`(() => { const ids = ['comp-send', 'comp-draft', 'comp-discard', 'comp-more', 'comp-attach']; const r = ids.map((i) => document.getElementById(i).getBoundingClientRect()); return { texts: ids.map((i) => document.getElementById(i).textContent), asc: r.every((b, i) => i === 0 || b.x > r[i - 1].x), top: Math.round(r[0].top), sameRow: new Set(r.map((b) => Math.round(b.top))).size === 1 }; })()`);
+check('the first line is Send | Draft | Discard | Cc / Bcc | Attachment', order.texts.join('|') === 'Send|Draft|Discard|Cc / Bcc|📎 Attachment' && order.asc && order.sameRow, JSON.stringify(order));
+check('the signature is not added by itself, even when one is marked as default', await ev("!document.querySelector('#comp-body [data-sig]') && document.querySelector('#comp-sig').value === ''"));
+await ev("focusEditorStart(); document.execCommand('insertText', false, 'Hi')");
+check('the message body can be typed in', (await ev("editorText(document.querySelector('#comp-body'))")).startsWith('Hi'));
+await ev("(() => { const s = document.querySelector('#comp-sig'); s.value = 'HTML'; s.dispatchEvent(new Event('change')); })()");
+await sleep(200);
+const sg = await ev(`(() => { const b = document.querySelector('#comp-body'), sig = b.querySelector('[data-sig]'), d = sig && sig.querySelector('#sigdiv'); return { has: !!sig, src: sig && sig.querySelector('img').getAttribute('src'), divW: d && Math.round(d.getBoundingClientRect().width), minW: d && getComputedStyle(d).minWidth, editableBefore: sig && b.firstChild !== sig, text: editorText(b).slice(0, 3), html: editorHtml(b) }; })()`);
+check('a chosen HTML signature keeps its layout (the 1 px divider stays thin) and shows the company logo', sg.has && sg.src === '/brand/lse-logo-256.png' && sg.divW <= 3 && sg.minW !== '36px', JSON.stringify(sg));
+check('choosing it keeps what was typed and leaves an editable line above it', sg.editableBefore && sg.text === 'Hi\n' && sg.html.includes('src="/brand/lse-logo-256.png"'), JSON.stringify(sg));
+await ev("document.querySelector('#comp-to').value = 'bob@example.net'");
+await ev("document.querySelector('#comp-draft').click()");
+await sleep(600);
+check('Draft in demo mode is refused with a clear message', /Demo mode/.test(await ev("document.querySelector('#comp-result').textContent")));
+await ev("document.querySelector('#comp-discard').click()");
+await sleep(400);
+await ev("document.querySelector('#dlg-confirm button[value=ok]').click()");
+await sleep(300);
+
+// ---- every tab has its New button, in the same place ----
+for (const [view, id, text] of [['calendar', 'cal-new', 'New event'], ['contacts', 'btn-newcontact', 'New contact']]) {
+  await ev(`setView('${view}')`);
+  await sleep(500);
+  const nb = await ev(`(() => { const b = document.getElementById('${id}'), r = b.getBoundingClientRect(); return { text: b.textContent, visible: r.width > 0 && r.height > 0, primary: b.classList.contains('primary') }; })()`);
+  check(`the ${view} tab shows a primary "${text}" button`, nb.text === text && nb.visible && nb.primary, JSON.stringify(nb));
+  await ev(`document.getElementById('${id}').click()`);
+  await sleep(300);
+  check(`"${text}" reacts: it opens its form, or the status bar explains why not (demo data is read-only)`, await ev("[...document.querySelectorAll('dialog')].some((d) => d.open) || /cannot be changed|account|no calendar/i.test(document.querySelector('#status-left').textContent)"));
+  await ev("document.querySelectorAll('dialog[open]').forEach((d) => d.close())");
+}
+await ev("setView('mail')");
+await sleep(300);
 
 // ---- Help menu and About ----
 await ev("document.querySelector('#menubar-right .menu-btn').click()");

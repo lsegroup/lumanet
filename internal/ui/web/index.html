@@ -42,7 +42,7 @@
           <input id="mail-search" type="search" autocomplete="off" spellcheck="false"
                  placeholder="Search all mail   e.g. domain:example.com  from:alex  subject:&quot;contract&quot;">
         </div>
-        <button id="btn-write" class="tool-btn primary" title="Write a new message">Write</button>
+        <button id="btn-write" class="tool-btn primary" title="Write a new message">New message</button>
         <button id="btn-sync" class="tool-btn" title="Sync all accounts (F5)">Sync</button>
       </div>
       <div id="mail-panes" class="panes" data-layout="classic">
@@ -288,11 +288,13 @@
     <form id="comp-form" method="dialog" autocomplete="off" novalidate>
       <header class="comp-bar">
         <button type="button" id="comp-send" class="tool-btn primary" title="Send (Ctrl+Enter)">Send</button>
-        <button type="button" id="comp-attach" class="tool-btn" title="Attach files">📎 Attach</button>
+        <button type="button" id="comp-draft" class="tool-btn" title="Save as a draft in your Drafts folder">Draft</button>
+        <button type="button" id="comp-discard" class="tool-btn" title="Discard this message">Discard</button>
+        <button type="button" id="comp-more" class="tool-btn" title="Add Cc and Bcc">Cc / Bcc</button>
+        <button type="button" id="comp-attach" class="tool-btn" title="Attach files">📎 Attachment</button>
         <input type="file" id="comp-files" multiple hidden>
         <span class="spacer"></span>
         <h2 id="comp-title">New message</h2>
-        <button type="button" id="comp-discard" class="tool-btn" title="Discard this message">Discard</button>
       </header>
       <div class="form-grid compact">
         <label for="comp-from">From</label>
@@ -300,7 +302,7 @@
         <label for="comp-sig">Signature</label>
         <select id="comp-sig"></select>
         <label for="comp-to">To</label>
-        <div class="inline"><input id="comp-to" placeholder="name@example.org, another@example.org"><button type="button" id="comp-more" class="tool-btn" title="Add Cc and Bcc">Cc / Bcc</button></div>
+        <div class="inline"><input id="comp-to" placeholder="name@example.org, another@example.org"></div>
         <label for="comp-cc" class="opt" hidden>Cc</label>
         <input id="comp-cc" class="opt" hidden>
         <label for="comp-bcc" class="opt" hidden>Bcc</label>

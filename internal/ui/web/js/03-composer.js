@@ -77,12 +77,13 @@ function openCompose(pre) {
   compSet('to', pre.to); compSet('cc', pre.cc); compSet('bcc', ''); compSet('subject', pre.subject); setEditorText(pre.body);
   compShowCc(!!pre.cc);
   comp.sigSnap = ''; comp.sigName = '';
-  fillSignatureChoices(true);
-  applySignature($('#comp-sig').value);
+  fillSignatureChoices();
+  applySignature('');
   comp.inReplyTo = pre.inReplyTo || ''; comp.references = pre.references || []; comp.dirty = false; comp.sending = false; comp.files = []; renderFiles();
   $('#comp-title').textContent = pre.subject ? pre.subject : 'New message';
   $('#comp-result').replaceChildren();
   $('#comp-send').disabled = false;
+  $('#comp-draft').disabled = false;
   $('#dlg-compose').showModal();
   if (pre.to) focusEditorStart(); else $('#comp-to').focus();
 }
@@ -115,6 +116,35 @@ $('#comp-files').addEventListener('change', (e) => {
   renderFiles();
 });
 
+async function composePayload() {
+  const html = editorHtml($('#comp-body'));
+  return {
+    account: $('#comp-from').value, to: $('#comp-to').value, cc: $('#comp-cc').value, bcc: $('#comp-bcc').value,
+    subject: $('#comp-subject').value, body: editorText($('#comp-body')), html: hasFormatting(html) ? html : '', inReplyTo: comp.inReplyTo, references: comp.references,
+    attachments: await Promise.all(comp.files.map(async (f) => ({ name: f.name, data: toBase64(await f.file.arrayBuffer()) }))),
+  };
+}
+
+async function saveDraft() {
+  if (comp.sending) return;
+  if (comp.files.reduce((n, f) => n + f.size, 0) > MAX_ATTACH) {
+    $('#comp-result').replaceChildren(h('span', { class: 'bad', text: '✗ The attachments are larger than 20 MB. Remove some.' }));
+    return;
+  }
+  $('#comp-draft').disabled = true;
+  $('#comp-result').replaceChildren(h('span', { text: 'Saving draft…' }));
+  try {
+    await api.post('/api/draft', await composePayload());
+    comp.dirty = false;
+    $('#comp-result').replaceChildren(h('span', { class: 'ok', text: '✓ Draft saved. It is being stored in your Drafts folder.' }));
+    setStatus('Draft saved. It is being stored in the Drafts folder…');
+    pollJob();
+  } catch (e) {
+    $('#comp-result').replaceChildren(h('span', { class: 'bad', text: '✗ ' + e.message }));
+  }
+  $('#comp-draft').disabled = false;
+}
+
 async function sendCompose() {
   if (comp.sending) return;
   if (comp.files.reduce((n, f) => n + f.size, 0) > MAX_ATTACH) {
@@ -122,15 +152,10 @@ async function sendCompose() {
     return;
   }
   comp.sending = true;
-  const html = editorHtml($('#comp-body'));
   $('#comp-send').disabled = true;
   $('#comp-result').replaceChildren(h('span', { text: 'Sending…' }));
   try {
-    await api.post('/api/send', {
-      account: $('#comp-from').value, to: $('#comp-to').value, cc: $('#comp-cc').value, bcc: $('#comp-bcc').value,
-      subject: $('#comp-subject').value, body: editorText($('#comp-body')), html: hasFormatting(html) ? html : '', inReplyTo: comp.inReplyTo, references: comp.references,
-      attachments: await Promise.all(comp.files.map(async (f) => ({ name: f.name, data: toBase64(await f.file.arrayBuffer()) }))),
-    });
+    await api.post('/api/send', await composePayload());
     comp.dirty = false;
     $('#dlg-compose').close();
     setStatus('Message sent. Its copy is being saved to Sent…');
@@ -151,6 +176,7 @@ async function discardCompose() {
 $('#btn-write').addEventListener('click', () => openCompose({}));
 $('#comp-more').addEventListener('click', () => { compShowCc(true); $('#comp-cc').focus(); });
 $('#comp-send').addEventListener('click', sendCompose);
+$('#comp-draft').addEventListener('click', saveDraft);
 $('#comp-discard').addEventListener('click', discardCompose);
 $('#comp-form').addEventListener('input', () => { comp.dirty = true; });
 $('#comp-form').addEventListener('keydown', (e) => {

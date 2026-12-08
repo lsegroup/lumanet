@@ -2,7 +2,7 @@
 'use strict';
 
 /* ---------- composer editor: tables ---------- */
-const CELL_STYLE = 'border:1px solid #999999;padding:4px 8px;';
+const CELL_STYLE = 'border:1px solid #999999;padding:4px 8px;min-width:60px;';
 const HEAD_STYLE = 'background-color:#f0f0f0;font-weight:bold;';
 
 async function insertTable() {
@@ -15,7 +15,7 @@ async function insertTable() {
   ]);
   if (!v) return;
   const rows = Math.min(30, Math.max(1, parseInt(v.rows, 10) || 3)), cols = Math.min(12, Math.max(1, parseInt(v.cols, 10) || 3));
-  const cell = (tag, head) => `<${tag} style="${v.border ? CELL_STYLE : 'padding:4px 8px;'}${head ? HEAD_STYLE : ''}">&nbsp;</${tag}>`;
+  const cell = (tag, head) => `<${tag} style="${v.border ? CELL_STYLE : 'padding:4px 8px;min-width:60px;'}${head ? HEAD_STYLE : ''}">&nbsp;</${tag}>`;
   let html = '<table style="border-collapse:collapse;"><tbody>';
   for (let r = 0; r < rows; r++) {
     const head = v.header && r === 0;

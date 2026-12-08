@@ -51,6 +51,10 @@ async function saveSignatures() {
 /* signature in the composer */
 function sigsOf(accountName) { return (state.accounts.find((a) => a.name === accountName) || {}).signatures || []; }
 
+// {{Name}} in a signature stands for an image built into lumanet.
+const SIG_VARS = { LSE_Group_Corporation: '/brand/lse-logo-256.png' };
+const fillSigVars = (t) => t.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (m, k) => SIG_VARS[k] || m);
+
 // Put the chosen signature at the end of the message, replacing the one this code added before.
 // An HTML signature is shown as written and cannot be edited here; change it under Settings.
 function applySignature(name) {
@@ -64,11 +68,12 @@ function applySignature(name) {
   let el;
   if (sigIsHtml(sig.text)) {
     el = h('div', { 'data-sig': '1', 'data-html': '1', contenteditable: 'false' });
-    el.innerHTML = sanitizeSigHtml(sig.text);
+    el.innerHTML = sanitizeSigHtml(fillSigVars(sig.text));
   } else {
     el = h('div', { 'data-sig': '1', text: `-- \n${sig.text}` });
   }
   body.append(el);
+  if (body.firstChild === el) body.insertBefore(h('div', {}, h('br')), el);
   comp.sigSnap = el.innerHTML;
 }
 
@@ -77,17 +82,17 @@ function sigUntouched() {
   return !comp.sigSnap || (!!el && el.innerHTML === comp.sigSnap);
 }
 
-function fillSignatureChoices(selectDefault) {
+// The signature is never added on its own: it starts as None and the writer picks one.
+function fillSignatureChoices() {
   const sel = $('#comp-sig'), list = sigsOf($('#comp-from').value);
   sel.replaceChildren(h('option', { value: '', text: 'None' }), ...list.map((s) => h('option', { value: s.name, text: s.name })));
-  const acct = state.accounts.find((a) => a.name === $('#comp-from').value) || {};
-  sel.value = selectDefault && list.some((s) => s.name === acct.defaultSignature) ? acct.defaultSignature : '';
+  sel.value = list.some((s) => s.name === comp.sigName) ? comp.sigName : '';
   $('#comp-sig').closest('.form-grid').querySelector('label[for=comp-sig]').hidden = list.length === 0;
   sel.hidden = list.length === 0;
 }
 $('#comp-sig').addEventListener('change', () => { applySignature($('#comp-sig').value); comp.dirty = true; });
 $('#comp-from').addEventListener('change', () => {
   const untouched = sigUntouched();
-  fillSignatureChoices(untouched);
+  fillSignatureChoices();
   if (untouched) applySignature($('#comp-sig').value);
 });

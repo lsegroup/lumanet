@@ -263,7 +263,7 @@ dialog.settings-dlg form { display: flex; flex-direction: column; flex: 1; min-h
 .set-bar h2 { margin: 0; font-size: 16px; }
 .settings { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; flex: 1; min-height: 0; padding: 18px 24px; }
 .set-nav { display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--lm-border); padding-right: 12px; }
-.set-panels { overflow: auto; min-height: 0; max-width: 960px; padding-right: 8px; }
+.set-panels { overflow: auto; min-height: 0; padding-right: 8px; }
 .set-nav button { text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
 .set-nav button:hover { background: var(--lm-surface-alt); }
 .set-nav button[aria-current="true"] { background: var(--lm-selection); color: var(--lm-selection-text); font-weight: 600; }
@@ -348,7 +348,7 @@ dialog.compose .form-grid.compact { margin: 0; padding: 8px 18px 6px; width: 100
 dialog.compose .form-grid.compact label { font-size: 12.5px; }
 dialog.compose .form-grid.compact input, dialog.compose .form-grid.compact select { height: 28px; padding: 2px 8px; font-size: 13px; }
 dialog.compose .form-grid.compact .inline { display: flex; gap: 6px; }
-dialog.compose #comp-more { white-space: nowrap; flex: none; height: 28px; padding: 0 10px; }
+dialog.compose #comp-more { white-space: nowrap; }
 .comp-fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 18px; background: var(--lm-surface); border-top: 1px solid var(--lm-border); border-bottom: 1px solid var(--lm-border); }
 .fmt-btn { min-width: 30px; height: 26px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
 .fmt-select { height: 26px; padding: 0 6px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); color: inherit; max-width: 130px; }
@@ -368,10 +368,9 @@ dialog.compose #comp-body blockquote { margin: 4px 0 4px 6px; padding-left: 12px
 dialog.compose #comp-body ul, dialog.compose #comp-body ol { margin: 4px 0; padding-left: 26px; }
 dialog.compose #comp-body a { color: var(--lm-link); }
 dialog.compose #comp-body table { border-collapse: collapse; margin: 6px 0; }
-dialog.compose #comp-body td, dialog.compose #comp-body th { min-width: 36px; vertical-align: top; }
 dialog.compose #comp-body hr { border: 0; border-top: 1px solid var(--lm-border); }
 dialog.compose #comp-body [data-sig] { margin-top: 1em; color: var(--lm-text-muted); }
-dialog.compose #comp-body [data-sig][data-html] { white-space: normal; color: initial; }
+dialog.compose #comp-body [data-sig][data-html] { white-space: normal; color: #000; font-size: 16px; line-height: normal; }
 dialog.compose .attach-row { padding: 6px 18px 0; max-width: none; }
 dialog.compose #comp-result { padding: 4px 18px 8px; min-height: 1.4em; }
 
@@ -388,3 +387,9 @@ dialog.compose #comp-result { padding: 4px 18px 8px; min-height: 1.4em; }
 .rcpt-list li { padding: 1px 0; overflow-wrap: anywhere; }
 .trust-table { width: 100%; margin-top: 10px; }
 #trust-add { width: 240px; padding: 5px 9px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); }
+
+/* ---------- settings: signature editor uses the full width ---------- */
+.sig-card { width: 100%; }
+.sig-card .sig-head { display: flex; align-items: center; gap: 12px; }
+.sig-card .sig-name { flex: 1; min-width: 0; }
+.sig-card textarea { width: 100%; box-sizing: border-box; min-height: 340px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

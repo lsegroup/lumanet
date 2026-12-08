@@ -141,7 +141,7 @@ let savedRange = null;
 function setEditorText(text) {
   const ed = $('#comp-body');
   ed.replaceChildren();
-  ed.textContent = text || '';
+  if (text) ed.textContent = text; else ed.append(h('div', {}, h('br')));
   savedRange = null;
 }
 

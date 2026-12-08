@@ -168,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/messages/{id}/reply", s.handleReply)
 	mux.HandleFunc("GET /api/messages/{id}/attachments/{n}", s.handleAttachment)
 	mux.HandleFunc("POST /api/send", s.handleSend)
+	mux.HandleFunc("POST /api/draft", s.handleDraft)
 	mux.HandleFunc("POST /api/messages/{id}/redirect", s.handleRedirect)
 	mux.HandleFunc("POST /api/messages/bulk", s.handleBulk)
 	mux.HandleFunc("POST /api/prefs", s.handlePref)

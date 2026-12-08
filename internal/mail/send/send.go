@@ -44,7 +44,16 @@ func contentType(name string) string {
 	return "application/octet-stream"
 }
 
+// Inline is an image shown inside the HTML part, referenced as cid:<CID>.
+type Inline struct {
+	CID  string
+	Name string
+	Data []byte
+}
+
 type Message struct {
+	Draft       bool // a draft may have no recipients yet
+	Inline      []Inline
 	Attachments []Attachment
 	From        mail.Address
 	To, Cc      []*mail.Address
@@ -109,7 +118,7 @@ func writeAlternative(iw *gomail.InlineWriter, text, html string) error {
 // Build renders the message as RFC 5322 text with CRLF line endings. Bcc
 // recipients are not written to the headers.
 func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
-	if len(m.To)+len(m.Cc)+len(m.Bcc) == 0 {
+	if len(m.To)+len(m.Cc)+len(m.Bcc) == 0 && !m.Draft {
 		return nil, "", errors.New("add at least one recipient")
 	}
 	var h gomail.Header
@@ -148,7 +157,9 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 	htmlBody := crlf(m.HTML)
 	var buf bytes.Buffer
 
-	if len(m.Attachments) == 0 && htmlBody != "" {
+	plain := len(m.Attachments) == 0 && len(m.Inline) == 0
+
+	if plain && htmlBody != "" {
 		iw, err := gomail.CreateInlineWriter(&buf, h)
 		if err != nil {
 			return nil, "", err
@@ -159,7 +170,7 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 		return buf.Bytes(), messageID, nil
 	}
 
-	if len(m.Attachments) == 0 {
+	if plain {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		h.Set("Content-Transfer-Encoding", "quoted-printable")
 		w, err := message.CreateWriter(&buf, h.Header)
@@ -199,6 +210,23 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 			return nil, "", err
 		}
 		if err := tw.Close(); err != nil {
+			return nil, "", err
+		}
+	}
+	for _, im := range m.Inline {
+		var ih gomail.AttachmentHeader
+		ih.Set("Content-Type", contentType(im.Name))
+		ih.Set("Content-Transfer-Encoding", "base64")
+		ih.Set("Content-Disposition", `inline; filename="`+strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(im.Name)+`"`)
+		ih.Set("Content-Id", "<"+im.CID+">")
+		iw, err := mw.CreateAttachment(ih)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := iw.Write(im.Data); err != nil {
+			return nil, "", err
+		}
+		if err := iw.Close(); err != nil {
 			return nil, "", err
 		}
 	}

@@ -10,7 +10,9 @@ function normalizeDomain(v) {
 }
 
 function trustedList() { return (store.get('trustedSources', '') || '').split(/[\n,;\s]+/).map(normalizeDomain).filter(Boolean); }
-function isTrusted(domain) { return trustedList().some((t) => domain === t || domain.endsWith('.' + t)); }
+function ownDomains() { return [...new Set((state.accounts || []).map((a) => normalizeDomain(a.email)).filter(Boolean))]; }
+const covers = (t, domain) => domain === t || domain.endsWith('.' + t);
+function isTrusted(domain) { return [...ownDomains(), ...trustedList()].some((t) => covers(t, domain)); }
 
 // Saved at once (not through the delayed store.set) because the message is fetched again right after.
 // Saves run one after the other so the last change always wins.
@@ -37,7 +39,7 @@ function reloadCurrentMessage() {
 function trustItem(domain, label) {
   const exact = trustedList().includes(domain), via = !exact && isTrusted(domain);
   return {
-    label: label + (via ? ' (trusted through its main domain)' : ''), checked: exact || via, disabled: via,
+    label: label + (via ? (ownDomains().some((t) => covers(t, domain)) ? ' (your own domain, always trusted)' : ' (trusted through its main domain)') : ''), checked: exact || via, disabled: via,
     run: async () => { try { await setTrust(domain, !exact); reloadCurrentMessage(); } catch (e) { setStatus(e.message, true); } },
   };
 }

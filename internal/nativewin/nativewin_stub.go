@@ -17,7 +17,7 @@ type Options struct {
 	URL, Title string
 	Width      int
 	Height     int
-	Icon       []byte
+	Icons      [][]byte // PNGs of several sizes
 	// OpenExternal is called with a link that must open outside the application.
 	OpenExternal func(url string)
 	// OnClosed is called when the user closes the window.

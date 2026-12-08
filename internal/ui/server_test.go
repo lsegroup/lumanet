@@ -5,6 +5,7 @@ package ui
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"lse.group/lumanet/branding"
 	"lse.group/lumanet/internal/app"
 	"lse.group/lumanet/internal/demo"
 )
@@ -157,7 +159,11 @@ func TestStaticAssetsAndLogo(t *testing.T) {
 		last = i
 	}
 
-	for path, size := range map[string]int{"/brand/lse-logo-16.png": 16} {
+	sizes := map[string]int{}
+	for _, s := range branding.Sizes {
+		sizes[fmt.Sprintf("/brand/lse-logo-%d.png", s)] = s
+	}
+	for path, size := range sizes {
 		resp, err := h.client.Get(h.ts.URL + path)
 		if err != nil {
 			t.Fatal(err)

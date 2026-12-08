@@ -198,7 +198,7 @@ func runNative(srv *ui.Server, ln net.Listener, lock net.Listener, link string) 
 	go func() { <-srv.Done(); nativewin.Quit() }()
 
 	err := nativewin.Run(nativewin.Options{
-		URL: link, Title: version.Name, Icon: branding.Logo16, Width: 1400, Height: 900,
+		URL: link, Title: version.Name, Icons: branding.WindowIcons(), Width: 1400, Height: 900,
 		OpenExternal: openExternal,
 		OnClosed:     srv.Quit,
 	})

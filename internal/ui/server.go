@@ -151,10 +151,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	web, _ := fs.Sub(webRoot, "web")
 	mux.Handle("GET /", http.FileServerFS(web))
-	mux.HandleFunc("GET /brand/lse-logo-16.png", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
+	logos := http.StripPrefix("/brand/", http.FileServerFS(branding.FS))
+	mux.HandleFunc("GET /brand/{file}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
-		w.Write(branding.Logo16)
+		logos.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /theme.css", s.handleThemeCSS)
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {

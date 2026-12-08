@@ -153,17 +153,23 @@ static void on_destroy(GtkWidget *w, gpointer u) {
 	gtk_main_quit();
 }
 
-static void set_icon(const unsigned char *data, size_t n) {
-	if (!data || !n) return;
-	GdkPixbufLoader *l = gdk_pixbuf_loader_new_with_type("png", NULL);
-	if (l && gdk_pixbuf_loader_write(l, data, n, NULL) && gdk_pixbuf_loader_close(l, NULL)) {
-		GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf(l);
-		if (pb) gtk_window_set_icon(GTK_WINDOW(g_win), pb);
+static void set_icons(const unsigned char **data, const size_t *lens, int n) {
+	GList *list = NULL;
+	for (int i = 0; i < n; i++) {
+		GdkPixbufLoader *l = gdk_pixbuf_loader_new_with_type("png", NULL);
+		if (l && gdk_pixbuf_loader_write(l, data[i], lens[i], NULL) && gdk_pixbuf_loader_close(l, NULL)) {
+			GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf(l);
+			if (pb) list = g_list_append(list, g_object_ref(pb));
+		}
+		if (l) g_object_unref(l);
 	}
-	if (l) g_object_unref(l);
+	if (list) {
+		gtk_window_set_icon_list(GTK_WINDOW(g_win), list);
+		g_list_free_full(list, g_object_unref);
+	}
 }
 
-static int start(const char *url, const char *base, const char *title, int w, int h, const unsigned char *icon, size_t iconlen) {
+static int start(const char *url, const char *base, const char *title, int w, int h, const unsigned char **icons, const size_t *iconlens, int nicons) {
 	g_set_prgname("lumanet");
 	g_set_application_name(title);
 	int argc = 0;
@@ -174,7 +180,7 @@ static int start(const char *url, const char *base, const char *title, int w, in
 	gtk_window_set_title(GTK_WINDOW(g_win), title);
 	gtk_window_set_default_size(GTK_WINDOW(g_win), w, h);
 	gtk_window_set_wmclass(GTK_WINDOW(g_win), "lumanet", "lumanet");
-	set_icon(icon, iconlen);
+	set_icons(icons, iconlens, nicons);
 
 	WebKitWebContext *ctx = webkit_web_context_get_default();
 	webkit_web_context_set_spell_checking_enabled(ctx, TRUE);
@@ -222,7 +228,7 @@ type Options struct {
 	URL, Title string
 	Width      int
 	Height     int
-	Icon       []byte
+	Icons      [][]byte // PNGs of several sizes
 	// OpenExternal is called with a link that must open outside the application.
 	OpenExternal func(url string)
 	// OnClosed is called when the user closes the window.
@@ -269,11 +275,24 @@ func Run(o Options) error {
 	defer C.free(unsafe.Pointer(cURL))
 	defer C.free(unsafe.Pointer(cBase))
 	defer C.free(unsafe.Pointer(cTitle))
-	var icon *C.uchar
-	if len(o.Icon) > 0 {
-		icon = (*C.uchar)(unsafe.Pointer(&o.Icon[0]))
+	// cgo does not allow Go memory that holds pointers, so the icon table lives in C memory.
+	n := len(o.Icons)
+	var cIcons **C.uchar
+	var cLens *C.size_t
+	if n > 0 {
+		ptrs := C.malloc(C.size_t(n) * C.size_t(unsafe.Sizeof(uintptr(0))))
+		lens := C.malloc(C.size_t(n) * C.size_t(unsafe.Sizeof(C.size_t(0))))
+		defer C.free(ptrs)
+		defer C.free(lens)
+		cIcons, cLens = (**C.uchar)(ptrs), (*C.size_t)(lens)
+		for i, b := range o.Icons {
+			p := C.CBytes(b)
+			defer C.free(p)
+			unsafe.Slice(cIcons, n)[i] = (*C.uchar)(p)
+			unsafe.Slice(cLens, n)[i] = C.size_t(len(b))
+		}
 	}
-	if C.start(cURL, cBase, cTitle, C.int(o.Width), C.int(o.Height), icon, C.size_t(len(o.Icon))) != 0 {
+	if C.start(cURL, cBase, cTitle, C.int(o.Width), C.int(o.Height), cIcons, cLens, C.int(n)) != 0 {
 		return errors.New("no display is available for a window")
 	}
 	return nil

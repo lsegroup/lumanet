@@ -91,7 +91,7 @@ const hdr = await ev(`(() => {
     help: (() => { const b = document.querySelector('#menubar-right .menu-btn'); return { t: b.textContent, right: Math.round(b.getBoundingClientRect().right) }; })(),
     width: innerWidth };
 })()`);
-check('company logo is a 16px icon', hdr.brand.w === 16 && hdr.brand.h === 16 && hdr.brandLoaded, JSON.stringify(hdr.brand));
+check('company logo is shown at 24 px in the top bar', hdr.brand.w === 24 && hdr.brand.h === 24 && hdr.brandLoaded, JSON.stringify(hdr.brand));
 check('logo is the first item', hdr.brand.x < hdr.spaces[0].x);
 check('three module icons in order mail, calendar, address book', hdr.spaces.map((s) => s.v).join() === 'mail,calendar,contacts' &&
   hdr.spaces[0].x < hdr.spaces[1].x && hdr.spaces[1].x < hdr.spaces[2].x, hdr.spaces.map((s) => s.svg).join(' '));
@@ -103,6 +103,8 @@ check('mail list shows all 17 demo messages', (await ev("document.querySelectorA
 const tree = await ev("[...document.querySelectorAll('#folders .tree-row .name')].map((n) => n.textContent)");
 check('folder tree: All mail, both accounts, nested Archive/2026', tree.length >= 8 && tree.includes('2026') && tree[0].startsWith('All mail'), tree.join(' | '));
 await shot('1-mail');
+const logo = await ev("(() => { const i = document.querySelector('#brand'); return { w: i.naturalWidth, shown: Math.round(i.getBoundingClientRect().width), icons: [...document.querySelectorAll('link[rel=icon]')].map((l) => l.sizes.value).join(',') }; })()");
+check('the top bar shows the 24 px logo, the page offers 16, 32 and 48 px icons', logo.w === 24 && logo.shown === 24 && logo.icons === '16x16,32x32,48x48', JSON.stringify(logo));
 
 await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'domain:northwind.example'; s.dispatchEvent(new Event('input')); })()");
 await sleep(900);
@@ -336,7 +338,7 @@ await sleep(700);
 await ev("[...document.querySelectorAll('.msg-actions .tool-btn')].find((b) => b.textContent === 'Reply').click()");
 await sleep(800);
 const rep = await ev(`({ open: document.querySelector('#dlg-compose').open, to: document.querySelector('#comp-to').value, subject: document.querySelector('#comp-subject').value,
-  body: document.querySelector('#comp-body').value, from: document.querySelector('#comp-from').selectedOptions[0]?.textContent })`);
+  body: editorText(document.querySelector('#comp-body')), from: document.querySelector('#comp-from').selectedOptions[0]?.textContent })`);
 check('Reply opens the composer with recipient, subject and quoted text', rep.open && rep.to.includes('alex@northwind.example') && rep.subject.startsWith('Re: ') &&
   rep.body.includes('wrote:') && rep.body.includes('> Hi,') && rep.from === 'store@lumanet.info', JSON.stringify(rep));
 await shot('4c-compose');
@@ -347,9 +349,14 @@ check('an untouched reply closes with Escape', !(await ev("document.querySelecto
 await ev("document.querySelector('#btn-write').click()");
 await sleep(300);
 check('Write opens an empty composer with Cc/Bcc hidden', (await ev("document.querySelector('#dlg-compose').open && document.querySelector('#comp-to').value === '' && document.querySelector('#comp-cc').hidden")));
-const cg = await ev(`(() => { const d = document.querySelector('#dlg-compose').getBoundingClientRect(), b = document.querySelector('#comp-body').getBoundingClientRect(), a = document.querySelector('#dlg-compose .dlg-actions').getBoundingClientRect(); return { dw: Math.round(d.width), dh: Math.round(d.height), iw: innerWidth, ih: innerHeight, bodyH: Math.round(b.height), actionsBottom: Math.round(a.bottom) }; })()`);
+const cg = await ev(`(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), d = r('#dlg-compose'), b = r('#comp-body'), bar = r('#dlg-compose .comp-bar'), grid = r('#dlg-compose .form-grid'); return { dw: Math.round(d.width), dh: Math.round(d.height), iw: innerWidth, ih: innerHeight, bodyH: Math.round(b.height), barTop: Math.round(bar.top), barBottom: Math.round(bar.bottom), gridTop: Math.round(grid.top), sendInBar: !!document.querySelector('#dlg-compose .comp-bar #comp-send'), fmtButtons: document.querySelectorAll('#comp-fmt button[data-cmd]').length }; })()`);
 check('the composer fills the whole window, like a compose window', cg.dw === cg.iw && cg.dh === cg.ih, JSON.stringify(cg));
-check('the message area takes the free space and the Send bar sits at the bottom', cg.bodyH > cg.ih * 0.5 && cg.actionsBottom >= cg.ih - 2, JSON.stringify(cg));
+check('the message area takes the free space', cg.bodyH > cg.ih * 0.4, JSON.stringify(cg));
+check('Send and the formatting toolbar sit in a bar at the top, above the address fields', cg.barTop <= 2 && cg.barBottom <= cg.gridTop && cg.sendInBar && cg.fmtButtons === 8, JSON.stringify(cg));
+await ev("(() => { const b = document.querySelector('#comp-body'); b.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, 'Hello team'); document.execCommand('selectAll'); })()");
+await ev("document.querySelector('#comp-fmt [data-cmd=bold]').click()");
+const fm = await ev("({ html: editorHtml(document.querySelector('#comp-body')), text: editorText(document.querySelector('#comp-body')) })");
+check('Bold in the toolbar formats the selection; the plain text part stays clean', /<b>Hello team<\/b>/.test(fm.html) && fm.text.startsWith('Hello team\n') && !/[<>]/.test(fm.text), JSON.stringify(fm));
 await shot('4e-compose-full');
 await ev("(() => { const t = document.querySelector('#comp-to'); t.focus(); t.value = 'alex'; t.dispatchEvent(new Event('input', {bubbles: true})); })()");
 await sleep(700);
@@ -464,6 +471,7 @@ await ev("[...document.querySelectorAll('#menubar .menu-btn')].find((b) => b.tex
 await sleep(150);
 await ev("[...document.querySelectorAll('.menu-item')].find((i) => i.textContent.startsWith('Settings')).click()");
 await sleep(300);
+check('Settings is a full-screen page with Close in a top bar', await ev("(() => { const d = document.querySelector('#dlg-settings').getBoundingClientRect(); return d.width === innerWidth && d.height === innerHeight && !!document.querySelector('#dlg-settings .set-bar button[value=close]'); })()"));
 check('Tools > Settings opens on Accounts and lists both accounts', (await ev("document.querySelector('#dlg-settings').open && document.querySelectorAll('#tab-accounts tbody tr').length")) === 2);
 check('demo data cannot be changed: Add account is disabled', await ev("document.querySelector('#tab-accounts .tool-btn.primary').disabled"));
 await ev("document.querySelector('.set-nav button[data-tab=appearance]').click()");

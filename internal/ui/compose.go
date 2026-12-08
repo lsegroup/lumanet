@@ -25,6 +25,7 @@ type sendInput struct {
 	Bcc         string   `json:"bcc"`
 	Subject     string   `json:"subject"`
 	Body        string   `json:"body"`
+	HTML        string   `json:"html"`
 	InReplyTo   string   `json:"inReplyTo"`
 	References  []string `json:"references"`
 	Attachments []struct {
@@ -87,7 +88,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	defer s.sendMu.Unlock()
 
 	id, err := s.ws.SendMail(r.Context(), *acct, app.Outgoing{
-		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body,
+		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body, HTML: in.HTML,
 		InReplyTo: in.InReplyTo, References: in.References, Attachments: files,
 	})
 	switch {

@@ -255,9 +255,15 @@ a.chip:hover { background: var(--lm-surface-alt); }
 #suggest .opt.active .src { color: inherit; opacity: 0.8; }
 
 /* ---------- settings ---------- */
-.settings-dlg { width: min(860px, 95vw); }
-.settings { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; min-height: 380px; margin-top: 8px; }
+dialog.settings-dlg { position: fixed; inset: 0; margin: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; border: 0; border-radius: 0; padding: 0; box-shadow: none; background: var(--lm-background); }
+dialog.settings-dlg[open] { display: flex; flex-direction: column; }
+dialog.settings-dlg::backdrop { background: var(--lm-background); }
+dialog.settings-dlg form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.set-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; background: var(--lm-surface); border-bottom: 1px solid var(--lm-border); }
+.set-bar h2 { margin: 0; font-size: 16px; }
+.settings { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; flex: 1; min-height: 0; padding: 18px 24px; }
 .set-nav { display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--lm-border); padding-right: 12px; }
+.set-panels { overflow: auto; min-height: 0; max-width: 960px; padding-right: 8px; }
 .set-nav button { text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
 .set-nav button:hover { background: var(--lm-surface-alt); }
 .set-nav button[aria-current="true"] { background: var(--lm-selection); color: var(--lm-selection-text); font-weight: 600; }
@@ -335,9 +341,17 @@ dialog.compose { position: fixed; inset: 0; margin: 0; width: 100vw; height: 100
 dialog.compose[open] { display: flex; flex-direction: column; }
 dialog.compose::backdrop { background: var(--lm-background); }
 dialog.compose form { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; }
-dialog.compose h2 { margin: 0; padding: 10px 18px; font-size: 15px; background: var(--lm-surface); border-bottom: 1px solid var(--lm-border); }
+dialog.compose h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--lm-text-muted); max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comp-bar { display: flex; align-items: center; gap: 8px; padding: 8px 18px; background: var(--lm-surface); border-bottom: 1px solid var(--lm-border); flex-wrap: wrap; }
+.comp-fmt { display: flex; gap: 4px; flex-wrap: wrap; }
+.comp-fmt .tool-btn { min-width: 32px; padding: 4px 8px; }
+.comp-sep { width: 1px; align-self: stretch; background: var(--lm-border); margin: 2px 4px; }
 dialog.compose .form-grid.compact { margin: 0; padding: 12px 18px 8px; grid-template-columns: 90px minmax(0, 1fr); max-width: 1100px; width: 100%; }
-dialog.compose #comp-body { flex: 1; min-height: 0; width: auto; margin: 0 18px; resize: none; max-width: 1100px; font-size: 14px; }
+dialog.compose #comp-body { flex: 1; min-height: 0; margin: 0 18px; padding: 10px 12px; max-width: 1100px; overflow: auto; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); }
+dialog.compose #comp-body:focus { border-color: var(--lm-accent); outline: 0; }
+dialog.compose #comp-body blockquote { margin: 4px 0 4px 6px; padding-left: 12px; border-left: 3px solid var(--lm-border); color: var(--lm-text-muted); }
+dialog.compose #comp-body ul, dialog.compose #comp-body ol { margin: 4px 0; padding-left: 26px; }
+dialog.compose #comp-body a { color: var(--lm-link); }
+dialog.compose #comp-body [data-sig] { margin-top: 1em; color: var(--lm-text-muted); }
 dialog.compose .attach-row { padding: 8px 18px 0; max-width: 1100px; }
-dialog.compose #comp-result { padding: 0 18px; }
-dialog.compose .dlg-actions { margin: 0; padding: 10px 18px; background: var(--lm-surface); border-top: 1px solid var(--lm-border); position: sticky; bottom: 0; }
+dialog.compose #comp-result { padding: 4px 18px 10px; min-height: 1.4em; }

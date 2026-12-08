@@ -51,6 +51,7 @@ type Message struct {
 	Bcc         []*mail.Address
 	Subject     string
 	Body        string // plain text
+	HTML        string // optional; when set the message is multipart/alternative
 	InReplyTo   string
 	References  []string
 }
@@ -78,6 +79,32 @@ func oneLine(s string) string {
 }
 
 func msgID(s string) string { return strings.Trim(strings.TrimSpace(s), "<>") }
+
+func crlf(s string) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
+// writeAlternative writes the plain text part first and the HTML part last, as
+// mail clients expect, then closes iw.
+func writeAlternative(iw *gomail.InlineWriter, text, html string) error {
+	for _, part := range []struct{ ctype, data string }{{"text/plain", text}, {"text/html", html}} {
+		var ih gomail.InlineHeader
+		ih.Set("Content-Type", part.ctype+"; charset=utf-8")
+		ih.Set("Content-Transfer-Encoding", "quoted-printable")
+		w, err := iw.CreatePart(ih)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write([]byte(part.data)); err != nil {
+			return err
+		}
+		if err := w.Close(); err != nil {
+			return err
+		}
+	}
+	return iw.Close()
+}
 
 // Build renders the message as RFC 5322 text with CRLF line endings. Bcc
 // recipients are not written to the headers.
@@ -117,9 +144,20 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 	}
 	h.Set("MIME-Version", "1.0")
 
-	body := strings.ReplaceAll(strings.ReplaceAll(m.Body, "\r\n", "\n"), "\r", "\n")
-	body = strings.ReplaceAll(body, "\n", "\r\n")
+	body := crlf(m.Body)
+	htmlBody := crlf(m.HTML)
 	var buf bytes.Buffer
+
+	if len(m.Attachments) == 0 && htmlBody != "" {
+		iw, err := gomail.CreateInlineWriter(&buf, h)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := writeAlternative(iw, body, htmlBody); err != nil {
+			return nil, "", err
+		}
+		return buf.Bytes(), messageID, nil
+	}
 
 	if len(m.Attachments) == 0 {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
@@ -141,18 +179,28 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 	if err != nil {
 		return nil, "", err
 	}
-	var ih gomail.InlineHeader
-	ih.Set("Content-Type", "text/plain; charset=utf-8")
-	ih.Set("Content-Transfer-Encoding", "quoted-printable")
-	tw, err := mw.CreateSingleInline(ih)
-	if err != nil {
-		return nil, "", err
-	}
-	if _, err := tw.Write([]byte(body)); err != nil {
-		return nil, "", err
-	}
-	if err := tw.Close(); err != nil {
-		return nil, "", err
+	if htmlBody != "" {
+		iw, err := mw.CreateInline()
+		if err != nil {
+			return nil, "", err
+		}
+		if err := writeAlternative(iw, body, htmlBody); err != nil {
+			return nil, "", err
+		}
+	} else {
+		var ih gomail.InlineHeader
+		ih.Set("Content-Type", "text/plain; charset=utf-8")
+		ih.Set("Content-Transfer-Encoding", "quoted-printable")
+		tw, err := mw.CreateSingleInline(ih)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			return nil, "", err
+		}
+		if err := tw.Close(); err != nil {
+			return nil, "", err
+		}
 	}
 	for _, a := range m.Attachments {
 		var ah gomail.AttachmentHeader

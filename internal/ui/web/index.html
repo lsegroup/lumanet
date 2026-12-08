@@ -163,7 +163,10 @@
 
   <dialog id="dlg-settings" aria-labelledby="set-title" class="wide settings-dlg">
     <form method="dialog">
-      <h2 id="set-title">Settings</h2>
+      <header class="set-bar">
+        <h2 id="set-title">Settings</h2>
+        <button class="tool-btn primary" value="close" autofocus>Close</button>
+      </header>
       <div class="settings">
         <nav class="set-nav" aria-label="Settings sections">
           <button type="button" data-tab="accounts">Accounts</button>
@@ -180,7 +183,6 @@
           <section id="tab-about" data-panel="about" hidden></section>
         </div>
       </div>
-      <div class="dlg-actions"><button class="tool-btn primary" value="close" autofocus>Close</button></div>
     </form>
   </dialog>
 
@@ -280,7 +282,25 @@
 
   <dialog id="dlg-compose" aria-labelledby="comp-title" class="compose">
     <form id="comp-form" method="dialog" autocomplete="off" novalidate>
-      <h2 id="comp-title">New message</h2>
+      <header class="comp-bar">
+        <button type="button" id="comp-send" class="tool-btn primary" title="Send (Ctrl+Enter)">Send</button>
+        <button type="button" id="comp-attach" class="tool-btn" title="Attach files">📎 Attach</button>
+        <input type="file" id="comp-files" multiple hidden>
+        <span class="comp-sep" aria-hidden="true"></span>
+        <div id="comp-fmt" class="comp-fmt" role="toolbar" aria-label="Formatting">
+          <button type="button" class="tool-btn" data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
+          <button type="button" class="tool-btn" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
+          <button type="button" class="tool-btn" data-cmd="underline" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button>
+          <button type="button" class="tool-btn" data-cmd="insertUnorderedList" title="Bulleted list" aria-label="Bulleted list">• List</button>
+          <button type="button" class="tool-btn" data-cmd="insertOrderedList" title="Numbered list" aria-label="Numbered list">1. List</button>
+          <button type="button" class="tool-btn" data-cmd="quote" title="Quote" aria-label="Quote">❝</button>
+          <button type="button" class="tool-btn" data-cmd="link" title="Link (Ctrl+K)" aria-label="Link">🔗</button>
+          <button type="button" class="tool-btn" data-cmd="clear" title="Clear formatting" aria-label="Clear formatting">Tx</button>
+        </div>
+        <span class="spacer"></span>
+        <h2 id="comp-title">New message</h2>
+        <button type="button" id="comp-discard" class="tool-btn" title="Discard this message">Discard</button>
+      </header>
       <div class="form-grid compact">
         <label for="comp-from">From</label>
         <select id="comp-from"></select>
@@ -295,19 +315,9 @@
         <label for="comp-subject">Subject</label>
         <input id="comp-subject">
       </div>
-      <textarea id="comp-body" aria-label="Message text"></textarea>
-      <div class="attach-row">
-        <button type="button" id="comp-attach" class="tool-btn">Attach files…</button>
-        <input type="file" id="comp-files" multiple hidden>
-        <span id="comp-files-list" class="chips"></span>
-      </div>
+      <div id="comp-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message text"></div>
+      <div class="attach-row"><span id="comp-files-list" class="chips"></span></div>
       <div id="comp-result" role="status" aria-live="polite"></div>
-      <div class="dlg-actions">
-        <span class="muted small">Plain text, up to 20 MB of attachments. Ctrl+Enter sends.</span>
-        <span class="spacer"></span>
-        <button type="button" id="comp-discard" class="tool-btn">Discard</button>
-        <button type="button" id="comp-send" class="tool-btn primary">Send</button>
-      </div>
     </form>
   </dialog>
 
@@ -324,6 +334,21 @@
 
   <div id="suggest" role="listbox" hidden></div>
 
-  <script src="/app.js"></script>
+  <script src="/js/00-core.js"></script>
+  <script src="/js/01-menus.js"></script>
+  <script src="/js/02-mail.js"></script>
+  <script src="/js/03-composer.js"></script>
+  <script src="/js/03-editor.js"></script>
+  <script src="/js/04-search.js"></script>
+  <script src="/js/05-calendar.js"></script>
+  <script src="/js/06-contacts.js"></script>
+  <script src="/js/07-jobs-dialogs.js"></script>
+  <script src="/js/08-settings-accounts.js"></script>
+  <script src="/js/09-shell.js"></script>
+  <script src="/js/10-import-print.js"></script>
+  <script src="/js/11-events.js"></script>
+  <script src="/js/12-contact-edit.js"></script>
+  <script src="/js/13-signatures.js"></script>
+  <script src="/js/99-init.js"></script>
 </body>
 </html>

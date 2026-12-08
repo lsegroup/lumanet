@@ -168,7 +168,7 @@ func TestStaticAssetsAndLogo(t *testing.T) {
 			t.Errorf("%s: %v %+v", path, err, cfg)
 		}
 	}
-	for _, p := range []string{"/app.js", "/app.css", "/theme.css"} {
+	for _, p := range []string{"/js/00-core.js", "/js/03-editor.js", "/js/99-init.js", "/app.css", "/theme.css"} {
 		if code := h.get(p, nil); code != 200 {
 			t.Errorf("%s: %d", p, code)
 		}

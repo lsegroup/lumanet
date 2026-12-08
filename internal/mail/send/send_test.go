@@ -272,3 +272,67 @@ func TestBuildWithAttachments(t *testing.T) {
 		t.Fatal("a file name must not inject headers")
 	}
 }
+
+func TestBuildHTMLAlternative(t *testing.T) {
+	for _, withFile := range []bool{false, true} {
+		m := Message{
+			From: mail.Address{Address: "ana@example.org"}, To: []*mail.Address{{Address: "bob@example.net"}},
+			Subject: "Rich", Body: "Hello bold\nSchöne Grüße", HTML: "<div>Hello <b>bold</b><br>Schöne Grüße</div>",
+		}
+		if withFile {
+			m.Attachments = []Attachment{{Name: "a.txt", Data: []byte("x")}}
+		}
+		raw, _, err := Build(m, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mr, err := gomail.CreateReader(strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var types []string
+		var htmlPart, textPart string
+		files := 0
+		for {
+			p, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(p.Body)
+			switch h := p.Header.(type) {
+			case *gomail.InlineHeader:
+				ct, _, _ := h.ContentType()
+				types = append(types, ct)
+				if ct == "text/html" {
+					htmlPart = string(b)
+				} else {
+					textPart = string(b)
+				}
+			case *gomail.AttachmentHeader:
+				files++
+			}
+		}
+		if strings.Join(types, ",") != "text/plain,text/html" {
+			t.Errorf("withFile=%v: parts %v", withFile, types)
+		}
+		if !strings.Contains(htmlPart, "<b>bold</b>") || !strings.Contains(htmlPart, "Schöne Grüße") || !strings.Contains(textPart, "Hello bold") {
+			t.Errorf("withFile=%v: html %q text %q", withFile, htmlPart, textPart)
+		}
+		if files != btoi(withFile) {
+			t.Errorf("withFile=%v: %d attachments", withFile, files)
+		}
+		if !withFile && !strings.Contains(string(raw), "multipart/alternative") {
+			t.Errorf("top level is not multipart/alternative:\n%s", raw)
+		}
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

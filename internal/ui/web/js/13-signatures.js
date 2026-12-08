@@ -30,7 +30,7 @@ function drawSignatures(sel) {
     h('textarea', { rows: '6', 'aria-label': 'Signature text', placeholder: 'Your name\nTitle, company\nPhone  ·  website', on: { input: (e) => { s.text = e.target.value; } } }, s.text)));
   box.replaceChildren(
     h('h3', { text: 'Signatures' }),
-    h('p', { class: 'sub', text: 'Added at the end of your messages. You can have several per account and pick one when you write. Plain text.' }),
+    h('p', { class: 'sub', text: 'Added at the end of your messages. You can have several per account and pick one when you write. Plain text or HTML.' }),
     h('div', { class: 'set-row' }, h('span', { text: 'Account' }), sel),
     h('div', { style: { 'margin-top': '14px' } }, cards.length ? cards : h('p', { class: 'muted', text: 'No signatures yet.' })),
     h('div', { class: 'adv-actions' },
@@ -52,14 +52,29 @@ async function saveSignatures() {
 function sigsOf(accountName) { return (state.accounts.find((a) => a.name === accountName) || {}).signatures || []; }
 
 // Put the chosen signature at the end of the message, replacing the one this code added before.
+// An HTML signature is shown as written and cannot be edited here; change it under Settings.
 function applySignature(name) {
   const body = $('#comp-body');
   const old = body.querySelector('[data-sig]');
   if (old) old.remove();
   const sig = sigsOf($('#comp-from').value).find((s) => s.name === name);
-  comp.sigText = sig && sig.text ? `-- \n${sig.text}` : '';
-  if (comp.sigText) body.append(h('div', { 'data-sig': '1', text: comp.sigText }));
+  comp.sigSnap = '';
   comp.sigName = sig ? sig.name : '';
+  if (!sig || !sig.text) return;
+  let el;
+  if (sigIsHtml(sig.text)) {
+    el = h('div', { 'data-sig': '1', 'data-html': '1', contenteditable: 'false' });
+    el.innerHTML = sanitizeSigHtml(sig.text);
+  } else {
+    el = h('div', { 'data-sig': '1', text: `-- \n${sig.text}` });
+  }
+  body.append(el);
+  comp.sigSnap = el.innerHTML;
+}
+
+function sigUntouched() {
+  const el = $('#comp-body [data-sig]');
+  return !comp.sigSnap || (!!el && el.innerHTML === comp.sigSnap);
 }
 
 function fillSignatureChoices(selectDefault) {
@@ -72,8 +87,7 @@ function fillSignatureChoices(selectDefault) {
 }
 $('#comp-sig').addEventListener('change', () => { applySignature($('#comp-sig').value); comp.dirty = true; });
 $('#comp-from').addEventListener('change', () => {
-  const sigEl = $('#comp-body [data-sig]');
-  const untouched = !comp.sigText || (!!sigEl && sigEl.textContent === comp.sigText);
+  const untouched = sigUntouched();
   fillSignatureChoices(untouched);
   if (untouched) applySignature($('#comp-sig').value);
 });

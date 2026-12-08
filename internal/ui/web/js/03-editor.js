@@ -4,17 +4,35 @@
 /* ---------- composer editor: formatting toolbar, plain text and HTML output ---------- */
 const safeHref = (v) => /^(https?:|mailto:)/i.test((v || '').trim());
 const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const TEXT_BLOCKS = new Set(['DIV', 'P', 'UL', 'OL', 'LI', 'BLOCKQUOTE']);
+const TEXT_BLOCKS = new Set(['DIV', 'P', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'TABLE', 'TR', 'TD']);
+
+const sigIsHtml = (t) => /<(table|div|p|a|img|span|br|b|i|u|font|center|strong|em|ul|ol|li|h[1-6])[\s>/]/i.test(t || '');
+
+// A signature is the owner's own HTML, shown as written; scripts, styles, forms and event handlers are removed.
+function sanitizeSigHtml(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script,style,iframe,object,embed,link,meta,base,form,input,button,textarea,select').forEach((e) => e.remove());
+  doc.querySelectorAll('*').forEach((e) => {
+    for (const a of [...e.attributes]) {
+      const bad = /^(href|src|background|action|formaction|xlink:href)$/i.test(a.name) && /^\s*(javascript|vbscript|data(?!:image\/))/i.test(a.value);
+      if (/^on/i.test(a.name) || bad) e.removeAttribute(a.name);
+    }
+  });
+  return doc.body.innerHTML;
+}
+
+const tidyLines = (t) => t.split('\n').map((l) => l.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 
 // The plain text part of the message, built from what the editor shows.
-function editorText(root) {
+function editorText(root, collapse = false) {
   let out = '';
   const nl = () => { if (out && !out.endsWith('\n')) out += '\n'; };
   const walk = (n) => {
-    if (n.nodeType === Node.TEXT_NODE) { out += n.data.replace(/\u00a0/g, ' '); return; }
+    if (n.nodeType === Node.TEXT_NODE) { const d = n.data.replace(/\u00a0/g, ' '); out += collapse ? d.replace(/\s+/g, ' ') : d; return; }
     if (n.nodeType !== Node.ELEMENT_NODE) return;
     const tag = n.tagName;
     if (tag === 'SCRIPT' || tag === 'STYLE') return;
+    if (n.dataset && n.dataset.html) { nl(); out += '\n' + tidyLines(editorText(n, true)) + '\n'; return; }
     if (tag === 'BR') { out += '\n'; return; }
     if (tag === 'BLOCKQUOTE') {
       nl();
@@ -43,6 +61,7 @@ function editorHtml(root) {
     if (n.nodeType !== Node.ELEMENT_NODE) return '';
     if (n.tagName === 'BR') return '<br>';
     if (n.tagName === 'SCRIPT' || n.tagName === 'STYLE') return '';
+    if (n.dataset && n.dataset.html) return `<br><div>${sanitizeSigHtml(n.innerHTML)}</div>`;
     const kids = [...n.childNodes].map(walk).join('');
     switch (n.tagName) {
       case 'B': case 'STRONG': return `<b>${kids}</b>`;
@@ -60,7 +79,7 @@ function editorHtml(root) {
   return [...root.childNodes].map(walk).join('');
 }
 
-const hasFormatting = (html) => /<(b|i|u|ul|ol|li|blockquote|a)[\s>]/.test(html);
+const hasFormatting = (html) => /<(b|i|u|ul|ol|li|blockquote|a|table|img)[\s>]/.test(html);
 
 function setEditorText(text) {
   const ed = $('#comp-body');

@@ -76,7 +76,7 @@ function openCompose(pre) {
   if (!from.value) from.value = from.options[0].value;
   compSet('to', pre.to); compSet('cc', pre.cc); compSet('bcc', ''); compSet('subject', pre.subject); setEditorText(pre.body);
   compShowCc(!!pre.cc);
-  comp.sigText = ''; comp.sigName = '';
+  comp.sigSnap = ''; comp.sigName = '';
   fillSignatureChoices(true);
   applySignature($('#comp-sig').value);
   comp.inReplyTo = pre.inReplyTo || ''; comp.references = pre.references || []; comp.dirty = false; comp.sending = false; comp.files = []; renderFiles();

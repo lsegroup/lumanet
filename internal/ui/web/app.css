@@ -353,5 +353,6 @@ dialog.compose #comp-body blockquote { margin: 4px 0 4px 6px; padding-left: 12px
 dialog.compose #comp-body ul, dialog.compose #comp-body ol { margin: 4px 0; padding-left: 26px; }
 dialog.compose #comp-body a { color: var(--lm-link); }
 dialog.compose #comp-body [data-sig] { margin-top: 1em; color: var(--lm-text-muted); }
+dialog.compose #comp-body [data-sig][data-html] { white-space: normal; color: initial; }
 dialog.compose .attach-row { padding: 8px 18px 0; max-width: 1100px; }
 dialog.compose #comp-result { padding: 4px 18px 10px; min-height: 1.4em; }

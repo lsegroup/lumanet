@@ -160,14 +160,14 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') {
     e.preventDefault();
     if (cur.dataset.sub) { cur._openSub(); $('.menu.sub .menu-item:not([disabled])', cur)?.focus(); }
-    else {
+    else if (openMenu.btn.classList.contains('menu-btn')) {
       const all = topButtons(), at = all.indexOf(openMenu.btn), next = all[(at + 1) % all.length];
       openTop(next, next._def, next._right); $('.menu-item:not([disabled])', openMenu.panel)?.focus();
     }
   } else if (e.key === 'ArrowLeft') {
     e.preventDefault();
     if (panel.classList.contains('sub')) { const parent = panel.parentElement; panel.remove(); parent.classList.remove('open'); parent.focus(); }
-    else {
+    else if (openMenu.btn.classList.contains('menu-btn')) {
       const all = topButtons(), at = all.indexOf(openMenu.btn), prev = all[(at - 1 + all.length) % all.length];
       openTop(prev, prev._def, prev._right); $('.menu-item:not([disabled])', openMenu.panel)?.focus();
     }

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+'use strict';
+
+/* ---------- remote images and trusted sources ---------- */
+const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+function normalizeDomain(v) {
+  const d = String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^.*@/, '').replace(/^\*\./, '').replace(/[/?#:].*$/, '');
+  return DOMAIN_RE.test(d) ? d : '';
+}
+
+function trustedList() { return (store.get('trustedSources', '') || '').split(/[\n,;\s]+/).map(normalizeDomain).filter(Boolean); }
+function isTrusted(domain) { return trustedList().some((t) => domain === t || domain.endsWith('.' + t)); }
+
+// Saved at once (not through the delayed store.set) because the message is fetched again right after.
+// Saves run one after the other so the last change always wins.
+let trustSave = Promise.resolve();
+function saveTrusted(list) {
+  const value = [...new Set(list)].join('\n');
+  clearTimeout(store.timers.trustedSources);
+  store.prefs.trustedSources = value;
+  const run = trustSave.then(() => api.post('/api/prefs', { key: 'trustedSources', value }));
+  trustSave = run.catch(() => {});
+  return run;
+}
+
+async function setTrust(domain, on) {
+  const rest = trustedList().filter((t) => t !== domain);
+  await saveTrusted(on ? [...rest, domain] : rest);
+}
+
+function reloadCurrentMessage() {
+  const c = state.mail.current;
+  if (c) showMessage(c.id);
+}
+
+function trustItem(domain, label) {
+  const exact = trustedList().includes(domain), via = !exact && isTrusted(domain);
+  return {
+    label: label + (via ? ' (trusted through its main domain)' : ''), checked: exact || via, disabled: via,
+    run: async () => { try { await setTrust(domain, !exact); reloadCurrentMessage(); } catch (e) { setStatus(e.message, true); } },
+  };
+}
+
+function trustMenuItems(msg) {
+  const items = [];
+  if (msg.fromDomain) items.push(trustItem(msg.fromDomain, `Trust the sender ${msg.fromDomain}: show all its images`));
+  for (const r of msg.remote || []) if (r.domain !== msg.fromDomain) items.push(trustItem(r.domain, `Trust the image source ${r.domain}`));
+  items.push('-', { label: 'Manage trusted sources…', run: () => openSettings('trusted') });
+  return items;
+}
+
+const IMAGE_STATE_TEXT = {
+  all: 'Remote images are shown for this message.',
+  sender: 'Remote images are shown because you trust the sender.',
+  trusted: 'Remote images are shown from your trusted sources.',
+  partial: 'Some remote images are shown (trusted sources only).',
+};
+
+function imageNotice(msg) {
+  if (!msg.remote || !msg.remote.length) return null;
+  const loaded = msg.images !== 'blocked';
+  const n = msg.remote.length;
+  const text = loaded ? IMAGE_STATE_TEXT[msg.images] : `Remote images are blocked to protect your privacy (${n} source${n === 1 ? '' : 's'}).`;
+  return h('div', { class: 'notice images' },
+    h('span', { text }),
+    h('button', { id: 'btn-images', class: 'tool-btn', type: 'button', text: loaded ? 'Hide images' : 'Show images', on: { click: () => showMessage(msg.id, loaded ? 'none' : 'all') } }),
+    h('button', { id: 'btn-trust', class: 'tool-btn', type: 'button', text: 'Trust ▾', title: 'Choose which sources to trust', on: { click: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); popupMenu(trustMenuItems(msg), r.left, r.bottom + 2); } } }),
+    h('span', { class: 'notice-domains muted', text: 'Sources: ' + msg.remote.map((r) => r.domain + (r.trusted ? ' ✓' : '')).join(', ') }));
+}

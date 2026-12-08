@@ -51,6 +51,7 @@ ws.onmessage = (m) => {
     // The negative tests below deliberately trigger HTTP 400 answers; anything else is a problem.
     if (/status of 400 \(Bad Request\)/.test(text)) return;
     if (/tracker\.example.*Content Security Policy/.test(text)) return; // the blocked tracking pixel: the privacy protection working
+    if (/tracker\.example.*ERR_(NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|CONNECTION)/.test(text + ' ' + (msg.params.entry.url || ''))) return; // images shown on purpose; the demo host does not exist
     problems.push('log: ' + text + ' ' + (msg.params.entry.url || ''));
   }
 };
@@ -120,6 +121,63 @@ const msg = await ev(`(() => { const f = document.querySelector('#message-pane i
 check('HTML message opens in a sandboxed frame without scripts', msg.sandbox === 'allow-popups allow-popups-to-escape-sandbox' && msg.embedded, JSON.stringify(msg));
 check('remote content notice shown', /blocked/i.test(msg.notice || ''));
 await shot('2-message');
+
+// ---- remote images: show / hide, trusted sources ----
+await ev("document.querySelector('#btn-images').click()");
+await sleep(900);
+const imgOn = await ev(`(() => { const f = document.querySelector('#message-pane iframe'); return { csp: /img-src data: https: http:;/.test(f.srcdoc), btn: document.querySelector('#btn-images')?.textContent, notice: document.querySelector('#message-pane .notice')?.textContent }; })()`);
+check('Show images lets the remote images of this message load', imgOn.csp && imgOn.btn === 'Hide images' && /shown for this message/.test(imgOn.notice), JSON.stringify(imgOn));
+await ev("document.querySelector('#btn-images').click()");
+await sleep(700);
+check('Hide images blocks them again', await ev("(() => { const f = document.querySelector('#message-pane iframe'); return /img-src data:;/.test(f.srcdoc) && document.querySelector('#btn-images').textContent === 'Show images'; })()"));
+await ev("document.querySelector('#btn-trust').click()");
+await sleep(300);
+const tm = await ev("[...document.querySelectorAll('.menu.popup .menu-item')].map((i) => i.textContent)");
+check('Trust lists the sender and every image source', tm.some((t) => /Trust the sender/.test(t)) && tm.some((t) => /tracker\.example/.test(t)) && tm.some((t) => /Manage trusted sources/.test(t)), JSON.stringify(tm));
+await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => /tracker\\.example/.test(i.textContent)).click()");
+await sleep(1200);
+const tr = await ev(`(() => ({ srcdoc: document.querySelector('#message-pane iframe').srcdoc, notice: document.querySelector('#message-pane .notice')?.textContent, list: trustedList() }))()`);
+check('trusting an image source loads its images at once and remembers it', /img-src data: https:\/\/tracker\.example http:\/\/tracker\.example;/.test(tr.srcdoc) && /trusted sources/.test(tr.notice) && tr.list.includes('tracker.example'), JSON.stringify({ notice: tr.notice, list: tr.list }));
+await ev("openSettings('trusted')");
+await sleep(300);
+check('Settings has a Trusted sources tab listing the domain', await ev("document.querySelector('#tab-trusted')?.textContent.includes('tracker.example') && !document.querySelector('#tab-trusted').hidden"));
+await ev("document.querySelector('#trust-add').value = 'news.example.org'; document.querySelector('#tab-trusted .tool-btn.primary').click()");
+await sleep(600);
+check('a domain can be added there', await ev("trustedList().includes('news.example.org')"));
+await ev("[...document.querySelectorAll('#tab-trusted tbody tr')].forEach((r) => r.querySelector('button').click())");
+await sleep(800);
+check('and removed again', await ev('trustedList().length === 0'));
+await ev("document.querySelector('#dlg-settings').close()");
+await sleep(200);
+
+// ---- recipients: first three, then [view all] ----
+const rr = await ev(`(() => { const row = (n) => recipientRow('To', Array.from({ length: n }, (_, i) => 'p' + i + '@x.org'), { toList: [], ccList: [] }); const a = row(3)[1], b = row(5)[1]; return { three: a.textContent, threeLink: !!a.querySelector('.linklike'), five: b.textContent, fiveLink: b.querySelector('.linklike')?.textContent }; })()`);
+check('up to 3 recipients are listed in full, with no link', rr.three === 'p0@x.org, p1@x.org, p2@x.org' && !rr.threeLink, JSON.stringify(rr));
+check('more than 3 shows the first three and a [view all] link', rr.five.startsWith('p0@x.org, p1@x.org, p2@x.org and 2 more') && rr.fiveLink === '[view all]', JSON.stringify(rr));
+await ev("showRecipients({ toList: ['a@x.org','b@x.org','c@x.org','d@x.org','e@x.org'], ccList: ['f@x.org'] })");
+await sleep(200);
+check('[view all] opens a window with every recipient, To and Cc', await ev("document.querySelector('#dlg-recipients').open && document.querySelectorAll('#rcpt-body li').length === 6 && /To \\(5\\)/.test(document.querySelector('#rcpt-body').textContent)"));
+await ev("document.querySelector('#dlg-recipients').close()");
+
+// ---- message menus: right click, More, Redirect ----
+await ev("document.querySelector('#message-list .row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 320, clientY: 260 }))");
+await sleep(500);
+const cm = await ev("[...document.querySelectorAll('.menu.popup .menu-item')].map((i) => i.textContent.replace(/^✓/, ''))");
+check('right click on a message offers reply, forward, redirect, spam, archive, delete, print and images', ['Reply', 'Reply all', 'Forward', 'Redirect…', 'Spam', 'Archive', 'Delete', 'Print…', 'remote images', 'Trusted sources'].every((l) => cm.some((t) => t.includes(l))), JSON.stringify(cm));
+await key('Escape', 'Escape', 27);
+await sleep(200);
+check('Escape closes the menu', !(await ev("!!document.querySelector('.menu.popup')")));
+await ev("document.querySelector('#btn-more').click()");
+await sleep(300);
+check('the More button opens the same actions with a left click', await ev("[...document.querySelectorAll('.menu.popup .menu-item')].some((i) => /Redirect/.test(i.textContent))"));
+await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => /Redirect/.test(i.textContent)).click()");
+await sleep(300);
+check('Redirect asks for the address', await ev("document.querySelector('#dlg-redirect').open && document.activeElement.id === 'redir-to'"));
+await ev("document.querySelector('#redir-to').value = 'bob@example.net'; document.querySelector('#redir-send').click()");
+await sleep(700);
+check('redirecting in demo mode is refused with a clear message', /Demo mode/.test(await ev("document.querySelector('#redir-result').textContent")));
+await ev("document.querySelector('#redir-cancel').click()");
+await sleep(200);
 
 // ---- printing: a real PDF from the browser engine ----
 const pdfText = async (name) => {
@@ -352,11 +410,48 @@ check('Write opens an empty composer with Cc/Bcc hidden', (await ev("document.qu
 const cg = await ev(`(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), d = r('#dlg-compose'), b = r('#comp-body'), bar = r('#dlg-compose .comp-bar'), grid = r('#dlg-compose .form-grid'); return { dw: Math.round(d.width), dh: Math.round(d.height), iw: innerWidth, ih: innerHeight, bodyH: Math.round(b.height), barTop: Math.round(bar.top), barBottom: Math.round(bar.bottom), gridTop: Math.round(grid.top), sendInBar: !!document.querySelector('#dlg-compose .comp-bar #comp-send'), fmtButtons: document.querySelectorAll('#comp-fmt button[data-cmd]').length }; })()`);
 check('the composer fills the whole window, like a compose window', cg.dw === cg.iw && cg.dh === cg.ih, JSON.stringify(cg));
 check('the message area takes the free space', cg.bodyH > cg.ih * 0.4, JSON.stringify(cg));
-check('Send and the formatting toolbar sit in a bar at the top, above the address fields', cg.barTop <= 2 && cg.barBottom <= cg.gridTop && cg.sendInBar && cg.fmtButtons === 8, JSON.stringify(cg));
+check('Send sits in a bar at the top, above the address fields', cg.barTop <= 2 && cg.barBottom <= cg.gridTop && cg.sendInBar, JSON.stringify(cg));
+check('the toolbar offers undo, fonts, colors, align, lists, link, table and more', cg.fmtButtons >= 20, JSON.stringify(cg));
+const fw = await ev(`(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const s = r('#comp-subject'), t = r('#comp-to'), f = r('#comp-fmt'), b = r('#comp-body'), d = r('#dlg-compose'); return { subjH: Math.round(s.height), toH: Math.round(t.height), subjW: Math.round(s.width), bodyW: Math.round(b.width), dw: Math.round(d.width), fmtTop: Math.round(f.top), subjBottom: Math.round(s.bottom), bodyTop: Math.round(b.top), fmtBottom: Math.round(f.bottom) }; })()`);
+check('address and subject fields are compact (32 px high at most)', fw.subjH <= 32 && fw.toH <= 32, JSON.stringify(fw));
+check('fields and message area use the full window width', fw.subjW > fw.dw - 160 && fw.bodyW >= fw.dw - 2, JSON.stringify(fw));
+check('the formatting toolbar sits between the subject line and the message area', fw.fmtTop >= fw.subjBottom && fw.fmtBottom <= fw.bodyTop + 1, JSON.stringify(fw));
 await ev("(() => { const b = document.querySelector('#comp-body'); b.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, 'Hello team'); document.execCommand('selectAll'); })()");
 await ev("document.querySelector('#comp-fmt [data-cmd=bold]').click()");
 const fm = await ev("({ html: editorHtml(document.querySelector('#comp-body')), text: editorText(document.querySelector('#comp-body')) })");
 check('Bold in the toolbar formats the selection; the plain text part stays clean', /<b>Hello team<\/b>/.test(fm.html) && fm.text.startsWith('Hello team\n') && !/[<>]/.test(fm.text), JSON.stringify(fm));
+await ev("(() => { const b = document.querySelector('#comp-body'); b.focus(); document.execCommand('selectAll'); })()");
+await ev("document.querySelector('#comp-fmt [data-cmd=foreColor]').click()");
+await sleep(200);
+check('the text color button opens a palette', (await ev("document.querySelectorAll('.color-pop .swatch').length")) === 32);
+await ev("document.querySelectorAll('.color-pop .swatch')[8].click()");
+await sleep(200);
+const col = await ev("editorHtml(document.querySelector('#comp-body'))");
+check('picking a color colors the selected text', /style="color:rgb\(230, 0, 0\)"/.test(col) && !(await ev("!!document.querySelector('.color-pop')")), col);
+await ev("document.querySelector('#comp-fmt [data-cmd=table]').click()");
+await sleep(250);
+await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => /Insert table/.test(i.textContent)).click()");
+await sleep(300);
+check('Insert table asks for rows and columns in an in-app window', await ev("document.querySelector('#dlg-fmt').open && !!document.querySelector('#fmt-rows') && !!document.querySelector('#fmt-cols')"));
+await ev("document.querySelector('#fmt-rows').value = '2'; document.querySelector('#fmt-cols').value = '3'; document.querySelector('#fmt-ok').click()");
+await sleep(400);
+const tb = await ev("({ cells: document.querySelectorAll('#comp-body td, #comp-body th').length, html: editorHtml(document.querySelector('#comp-body')), text: editorText(document.querySelector('#comp-body')) })");
+check('a 2 x 3 table is inserted, sent as HTML and as a plain text grid', tb.cells === 6 && /<table style="border-collapse:collapse"><tbody><tr><th /.test(tb.html) && / \| /.test(tb.text), JSON.stringify({ cells: tb.cells, text: tb.text }));
+await ev("(() => { const c = document.querySelector('#comp-body td'); const r = document.createRange(); r.selectNodeContents(c); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()");
+await sleep(100);
+await ev("document.querySelector('#comp-fmt [data-cmd=table]').click()");
+await sleep(250);
+await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => /Add row/.test(i.textContent)).click()");
+await sleep(200);
+check('Add row below grows the table', (await ev("document.querySelectorAll('#comp-body tr').length")) === 3);
+await ev("(() => { const b = document.querySelector('#comp-body'); b.focus(); document.execCommand('selectAll'); })()");
+await ev("document.querySelector('#comp-fmt [data-cmd=link]').click()");
+await sleep(300);
+await ev("document.querySelector('#fmt-url').value = 'lumanet.info'; document.querySelector('#fmt-ok').click()");
+await sleep(300);
+check('Link asks for an address in-app and adds an https link', /<a href="https:\/\/lumanet\.info">/.test(await ev("editorHtml(document.querySelector('#comp-body'))")));
+await shot('4f-compose-rich');
+await ev("(() => { const b = document.querySelector('#comp-body'); b.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, 'x'); })()");
 await shot('4e-compose-full');
 await ev("(() => { const t = document.querySelector('#comp-to'); t.focus(); t.value = 'alex'; t.dispatchEvent(new Event('input', {bubbles: true})); })()");
 await sleep(700);

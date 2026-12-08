@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-vcard"
@@ -673,6 +674,9 @@ var prefKeys = map[string]bool{
 	"autoSyncMin": true, "markRead": true, "columns": true, "sort": true, trustPref: true,
 }
 
+// prefMu keeps two quick preference saves from reading and writing the config at once.
+var prefMu sync.Mutex
+
 func (s *Server) handlePref(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Key   string `json:"key"`
@@ -682,6 +686,8 @@ func (s *Server) handlePref(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad request")
 		return
 	}
+	prefMu.Lock()
+	defer prefMu.Unlock()
 	cfg, err := config.Load()
 	if err != nil {
 		fail(w, 500, err.Error())

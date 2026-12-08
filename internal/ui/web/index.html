@@ -175,6 +175,7 @@
           <button type="button" data-tab="signatures">Signatures</button>
           <button type="button" data-tab="appearance">Appearance</button>
           <button type="button" data-tab="mail">Mail</button>
+          <button type="button" data-tab="trusted">Trusted sources</button>
           <button type="button" data-tab="about">About and data</button>
         </nav>
         <div class="set-panels">
@@ -182,6 +183,7 @@
           <section id="tab-signatures" data-panel="signatures" hidden></section>
           <section id="tab-appearance" data-panel="appearance" hidden></section>
           <section id="tab-mail" data-panel="mail" hidden></section>
+          <section id="tab-trusted" data-panel="trusted" hidden></section>
           <section id="tab-about" data-panel="about" hidden></section>
         </div>
       </div>
@@ -288,17 +290,6 @@
         <button type="button" id="comp-send" class="tool-btn primary" title="Send (Ctrl+Enter)">Send</button>
         <button type="button" id="comp-attach" class="tool-btn" title="Attach files">📎 Attach</button>
         <input type="file" id="comp-files" multiple hidden>
-        <span class="comp-sep" aria-hidden="true"></span>
-        <div id="comp-fmt" class="comp-fmt" role="toolbar" aria-label="Formatting">
-          <button type="button" class="tool-btn" data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
-          <button type="button" class="tool-btn" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
-          <button type="button" class="tool-btn" data-cmd="underline" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button>
-          <button type="button" class="tool-btn" data-cmd="insertUnorderedList" title="Bulleted list" aria-label="Bulleted list">• List</button>
-          <button type="button" class="tool-btn" data-cmd="insertOrderedList" title="Numbered list" aria-label="Numbered list">1. List</button>
-          <button type="button" class="tool-btn" data-cmd="quote" title="Quote" aria-label="Quote">❝</button>
-          <button type="button" class="tool-btn" data-cmd="link" title="Link (Ctrl+K)" aria-label="Link">🔗</button>
-          <button type="button" class="tool-btn" data-cmd="clear" title="Clear formatting" aria-label="Clear formatting">Tx</button>
-        </div>
         <span class="spacer"></span>
         <h2 id="comp-title">New message</h2>
         <button type="button" id="comp-discard" class="tool-btn" title="Discard this message">Discard</button>
@@ -317,9 +308,45 @@
         <label for="comp-subject">Subject</label>
         <input id="comp-subject">
       </div>
+      <div id="comp-fmt" class="comp-fmt" role="toolbar" aria-label="Formatting"></div>
       <div id="comp-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message text"></div>
       <div class="attach-row"><span id="comp-files-list" class="chips"></span></div>
       <div id="comp-result" role="status" aria-live="polite"></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-fmt" aria-labelledby="fmt-title">
+    <form id="fmt-form" method="dialog" autocomplete="off" novalidate>
+      <h2 id="fmt-title"></h2>
+      <div id="fmt-fields" class="form-grid compact"></div>
+      <div class="dlg-actions">
+        <button type="button" id="fmt-cancel" class="tool-btn">Cancel</button>
+        <button type="submit" id="fmt-ok" class="tool-btn primary" value="ok">Insert</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-recipients" aria-labelledby="rcpt-title" class="wide">
+    <form method="dialog">
+      <h2 id="rcpt-title">Recipients</h2>
+      <div id="rcpt-body" class="rcpt-body"></div>
+      <div class="dlg-actions"><button class="tool-btn primary" value="close" autofocus>Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-redirect" aria-labelledby="redir-title">
+    <form id="redir-form" method="dialog" autocomplete="off" novalidate>
+      <h2 id="redir-title">Redirect message</h2>
+      <p id="redir-sub" class="muted"></p>
+      <div class="form-grid compact">
+        <label for="redir-to">To</label>
+        <input id="redir-to" placeholder="name@example.org, another@example.org">
+      </div>
+      <div id="redir-result" role="status" aria-live="polite"></div>
+      <div class="dlg-actions">
+        <button type="button" id="redir-cancel" class="tool-btn">Cancel</button>
+        <button type="button" id="redir-send" class="tool-btn primary">Redirect</button>
+      </div>
     </form>
   </dialog>
 
@@ -339,8 +366,14 @@
   <script src="/js/00-core.js"></script>
   <script src="/js/01-menus.js"></script>
   <script src="/js/02-mail.js"></script>
+  <script src="/js/02a-reading.js"></script>
+  <script src="/js/02b-message-menu.js"></script>
+  <script src="/js/02c-images.js"></script>
   <script src="/js/03-composer.js"></script>
   <script src="/js/03-editor.js"></script>
+  <script src="/js/03-editor-dialog.js"></script>
+  <script src="/js/03-editor-table.js"></script>
+  <script src="/js/03-editor-toolbar.js"></script>
   <script src="/js/04-search.js"></script>
   <script src="/js/05-calendar.js"></script>
   <script src="/js/06-contacts.js"></script>
@@ -351,6 +384,7 @@
   <script src="/js/11-events.js"></script>
   <script src="/js/12-contact-edit.js"></script>
   <script src="/js/13-signatures.js"></script>
+  <script src="/js/14-trusted-sources.js"></script>
   <script src="/js/99-init.js"></script>
 </body>
 </html>

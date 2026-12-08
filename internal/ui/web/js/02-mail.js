@@ -357,7 +357,7 @@ function renderList() {
     const on = m.sel.has(it.id);
     const row = h('div', {
       class: `row ${it.unread ? 'unread' : ''} ${on ? 'selected' : ''}`, role: 'option',
-      'data-id': it.id, 'aria-selected': String(on), on: { click: (e) => onRowClick(e, it.id) },
+      'data-id': it.id, 'aria-selected': String(on), on: { click: (e) => onRowClick(e, it.id), contextmenu: (e) => onRowContext(e, it.id) },
     }, ...state.columns.map((c) => {
       const text = cellText(it, c.id);
       const cell = h('div', { class: `lc c-${c.id}${COLUMNS[c.id].icon ? ' c-icon' : ''}`, title: c.id === 'from' ? it.fromAddr : (c.id === 'date' ? new Date(it.date).toLocaleString() : text) },
@@ -437,53 +437,6 @@ $('#message-list').addEventListener('keydown', (e) => {
     paintSelection(items[n].id); showSelection();
   } else selectMessage(items[n].id, true);
 });
-
-/* ---------- mail: reading pane ---------- */
-function showPlaceholder() {
-  $('#message-pane').replaceChildren(h('div', { class: 'empty placeholder' }, h('div', { text: 'Select a message to read it.' })));
-}
-
-async function showMessage(id) {
-  const pane = $('#message-pane');
-  try {
-    const msg = await api.get('/api/messages/' + id);
-    if (state.mail.selected !== id) return;
-    const meta = h('dl', { class: 'msg-meta' },
-      h('dt', { text: 'From' }), h('dd', { text: msg.from }),
-      h('dt', { text: 'To' }), h('dd', { text: msg.to }),
-      msg.cc ? [h('dt', { text: 'Cc' }), h('dd', { text: msg.cc })] : null,
-      h('dt', { text: 'Date' }), h('dd', { text: msg.date ? new Date(msg.date).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) : '' }),
-      h('dt', { text: 'In' }), h('dd', { text: `${msg.account} · ${msg.folder}` }));
-    state.mail.shown = msg;
-    const item = state.mail.items.find((x) => x.id === id);
-    state.mail.current = { id, account: msg.account, unread: item ? item.unread : false, flagged: item ? item.flagged : false };
-    const actions = h('div', { class: 'msg-actions' },
-      h('button', { class: 'tool-btn', type: 'button', text: 'Reply', on: { click: () => replyTo('reply') } }),
-      h('button', { class: 'tool-btn', type: 'button', text: 'Reply all', on: { click: () => replyTo('all') } }),
-      h('button', { class: 'tool-btn', type: 'button', text: 'Forward', on: { click: () => replyTo('forward') } }),
-      h('button', { id: 'btn-star', class: 'tool-btn' + (state.mail.current.flagged ? ' on' : ''), type: 'button', title: 'Star', text: state.mail.current.flagged ? '★ Starred' : '☆ Star', on: { click: () => actOn(state.mail.current && state.mail.current.flagged ? 'unstar' : 'star') } }),
-      h('button', { class: 'tool-btn', type: 'button', text: 'Mark unread', on: { click: () => actOn('unread') } }),
-      h('button', { id: 'btn-spam', class: 'tool-btn', type: 'button', title: 'Move to the Junk folder', text: spamLabel(), on: { click: () => actOn('junk') } }),
-      h('button', { class: 'tool-btn', type: 'button', text: 'Print', on: { click: () => printCurrent() } }),
-      h('button', { class: 'tool-btn', type: 'button', text: 'Archive', on: { click: () => actOn('archive') } }),
-      h('button', { class: 'tool-btn danger', type: 'button', text: 'Delete', on: { click: () => actOn('trash') } }));
-    const head = h('div', { class: 'msg-head' }, actions, h('h2', { text: msg.subject || '(no subject)' }), meta,
-      msg.attachments.length ? h('div', { class: 'chips' }, msg.attachments.map((a, i) => h('a', { class: 'chip', href: `/api/messages/${id}/attachments/${i}`, download: a.name, title: `Save ${a.name}`, text: `📎 ${a.name} (${fmtSize(a.size)})` }))) : null);
-    const body = h('div', { class: 'msg-body' });
-    if (msg.frame) {
-      const frame = h('iframe', { sandbox: 'allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', title: 'Message content' });
-      frame.srcdoc = msg.frame;
-      body.append(frame);
-    } else {
-      body.append(h('pre', { text: msg.text }));
-    }
-    pane.replaceChildren(head,
-      msg.remoteContent ? h('div', { class: 'notice', text: 'Remote images were blocked to protect your privacy.' }) : null, body);
-    if (item && item.unread && store.get('markRead', '1') === '1') setFlags(id, { seen: true });
-  } catch (e) {
-    pane.replaceChildren(h('div', { class: 'empty' }, h('h3', { text: 'Cannot show this message' }), h('div', { text: e.message })));
-  }
-}
 
 /* ---------- actions on messages (one or many) ---------- */
 let flagSyncTimer = null;

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 'use strict';
 
-/* ---------- composer editor: formatting toolbar, plain text and HTML output ---------- */
+/* ---------- composer editor: plain text and HTML output ---------- */
 const safeHref = (v) => /^(https?:|mailto:)/i.test((v || '').trim());
 const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const TEXT_BLOCKS = new Set(['DIV', 'P', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'TABLE', 'TR', 'TD']);
+const TEXT_BLOCKS = new Set(['DIV', 'P', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'TABLE', 'TR', 'TD', 'TH', 'H1', 'H2', 'H3']);
 
 const sigIsHtml = (t) => /<(table|div|p|a|img|span|br|b|i|u|font|center|strong|em|ul|ol|li|h[1-6])[\s>/]/i.test(t || '');
 
@@ -28,12 +28,21 @@ function editorText(root, collapse = false) {
   let out = '';
   const nl = () => { if (out && !out.endsWith('\n')) out += '\n'; };
   const walk = (n) => {
-    if (n.nodeType === Node.TEXT_NODE) { const d = n.data.replace(/\u00a0/g, ' '); out += collapse ? d.replace(/\s+/g, ' ') : d; return; }
+    if (n.nodeType === Node.TEXT_NODE) { const d = n.data.replace(/ /g, ' '); out += collapse ? d.replace(/\s+/g, ' ') : d; return; }
     if (n.nodeType !== Node.ELEMENT_NODE) return;
     const tag = n.tagName;
     if (tag === 'SCRIPT' || tag === 'STYLE') return;
     if (n.dataset && n.dataset.html) { nl(); out += '\n' + tidyLines(editorText(n, true)) + '\n'; return; }
     if (tag === 'BR') { out += '\n'; return; }
+    if (tag === 'HR') { nl(); out += '----------\n'; return; }
+    if (tag === 'TABLE' && !collapse) {
+      nl();
+      for (const tr of n.querySelectorAll('tr')) {
+        const cells = [...tr.children].filter((c) => /^T[DH]$/.test(c.tagName)).map((c) => tidyLines(editorText(c, true)).replace(/\n+/g, ' '));
+        out += cells.join(' | ') + '\n';
+      }
+      return;
+    }
     if (tag === 'BLOCKQUOTE') {
       nl();
       out += editorText(n).replace(/\n+$/, '').split('\n').map((l) => '> ' + l).join('\n') + '\n';
@@ -54,37 +63,86 @@ function editorText(root, collapse = false) {
   return out ? out + '\n' : '';
 }
 
-// The HTML part: only a fixed set of tags survives, everything else keeps its text.
+// Only these style properties and plain values leave the editor.
+const STYLE_PROPS = new Set(['color', 'background-color', 'background', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-decoration',
+  'text-align', 'vertical-align', 'line-height', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-color', 'border-width',
+  'border-style', 'border-collapse', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-top', 'margin-right',
+  'margin-bottom', 'margin-left', 'width', 'height', 'min-width', 'max-width', 'white-space']);
+const SAFE_VALUE = /^[\w\s#%.,()+\-'"/]+$/;
+
+function cleanStyle(text) {
+  const out = [];
+  for (const decl of String(text || '').split(';')) {
+    const i = decl.indexOf(':');
+    if (i < 0) continue;
+    const prop = decl.slice(0, i).trim().toLowerCase(), val = decl.slice(i + 1).trim();
+    if (!STYLE_PROPS.has(prop) || !val || !SAFE_VALUE.test(val) || /url\(|expression|javascript|@import/i.test(val)) continue;
+    out.push(`${prop}:${val}`);
+  }
+  return out.join(';');
+}
+
+const FONT_PX = { 1: '10px', 2: '13px', 3: '16px', 4: '18px', 5: '24px', 6: '32px', 7: '48px' };
+const COLOR_VALUE = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
+
+function styleAttr(n, extra) {
+  const s = cleanStyle((n.getAttribute('style') || '') + (extra ? ';' + extra : ''));
+  return s ? ` style="${escHtml(s)}"` : '';
+}
+
+const numAttr = (n, name, max) => { const v = n.getAttribute(name); return v && /^\d{1,3}$/.test(v) && Number(v) <= max ? ` ${name}="${v}"` : ''; };
+
+// The HTML part: only a fixed set of tags, attributes and styles survives; everything else keeps its text.
 function editorHtml(root) {
   const walk = (n) => {
-    if (n.nodeType === Node.TEXT_NODE) return escHtml(n.data).replace(/\u00a0/g, '&nbsp;').replace(/\n/g, '<br>');
+    if (n.nodeType === Node.TEXT_NODE) return escHtml(n.data).replace(/ /g, '&nbsp;').replace(/\n/g, '<br>');
     if (n.nodeType !== Node.ELEMENT_NODE) return '';
-    if (n.tagName === 'BR') return '<br>';
-    if (n.tagName === 'SCRIPT' || n.tagName === 'STYLE') return '';
+    const tag = n.tagName;
+    if (tag === 'BR') return '<br>';
+    if (tag === 'HR') return '<hr>';
+    if (tag === 'SCRIPT' || tag === 'STYLE') return '';
     if (n.dataset && n.dataset.html) return `<br><div>${sanitizeSigHtml(n.innerHTML)}</div>`;
     const kids = [...n.childNodes].map(walk).join('');
-    switch (n.tagName) {
-      case 'B': case 'STRONG': return `<b>${kids}</b>`;
-      case 'I': case 'EM': return `<i>${kids}</i>`;
-      case 'U': return `<u>${kids}</u>`;
-      case 'UL': return `<ul>${kids}</ul>`;
-      case 'OL': return `<ol>${kids}</ol>`;
-      case 'LI': return `<li>${kids}</li>`;
+    switch (tag) {
+      case 'B': case 'STRONG': return `<b${styleAttr(n)}>${kids}</b>`;
+      case 'I': case 'EM': return `<i${styleAttr(n)}>${kids}</i>`;
+      case 'U': return `<u${styleAttr(n)}>${kids}</u>`;
+      case 'S': case 'STRIKE': case 'DEL': return `<s${styleAttr(n)}>${kids}</s>`;
+      case 'SUB': return `<sub>${kids}</sub>`;
+      case 'SUP': return `<sup>${kids}</sup>`;
+      case 'SPAN': { const st = styleAttr(n); return st ? `<span${st}>${kids}</span>` : kids; }
+      case 'FONT': {
+        const extra = [];
+        if (COLOR_VALUE.test(n.getAttribute('color') || '')) extra.push('color:' + n.getAttribute('color'));
+        if (FONT_PX[n.getAttribute('size')]) extra.push('font-size:' + FONT_PX[n.getAttribute('size')]);
+        if (n.getAttribute('face') && SAFE_VALUE.test(n.getAttribute('face'))) extra.push('font-family:' + n.getAttribute('face'));
+        const st = styleAttr(n, extra.join(';'));
+        return st ? `<span${st}>${kids}</span>` : kids;
+      }
+      case 'UL': case 'OL': case 'LI': { const t = tag.toLowerCase(); return `<${t}${styleAttr(n)}>${kids}</${t}>`; }
       case 'BLOCKQUOTE': return `<blockquote style="margin:0 0 0 .5em;padding-left:.8em;border-left:3px solid #aaa">${kids}</blockquote>`;
-      case 'A': return safeHref(n.getAttribute('href')) ? `<a href="${escHtml(n.getAttribute('href').trim())}">${kids}</a>` : kids;
-      case 'DIV': case 'P': return (n.dataset.sig ? '<br>' : '') + `<div>${kids}</div>`;
+      case 'H1': case 'H2': case 'H3': { const t = tag.toLowerCase(); return `<${t}${styleAttr(n)}>${kids}</${t}>`; }
+      case 'A': return safeHref(n.getAttribute('href')) ? `<a href="${escHtml(n.getAttribute('href').trim())}"${styleAttr(n)}>${kids}</a>` : kids;
+      case 'DIV': case 'P': return `<div${styleAttr(n)}>${kids}</div>`;
+      case 'TABLE': return `<table${styleAttr(n, 'border-collapse:collapse')}${numAttr(n, 'border', 20)}${numAttr(n, 'cellpadding', 50)}${numAttr(n, 'cellspacing', 50)}>${kids}</table>`;
+      case 'THEAD': case 'TBODY': case 'TFOOT': { const t = tag.toLowerCase(); return `<${t}>${kids}</${t}>`; }
+      case 'TR': return `<tr${styleAttr(n)}>${kids}</tr>`;
+      case 'TD': case 'TH': { const t = tag.toLowerCase(); return `<${t}${numAttr(n, 'colspan', 50)}${numAttr(n, 'rowspan', 50)}${styleAttr(n)}>${kids}</${t}>`; }
       default: return kids;
     }
   };
   return [...root.childNodes].map(walk).join('');
 }
 
-const hasFormatting = (html) => /<(b|i|u|ul|ol|li|blockquote|a|table|img)[\s>]/.test(html);
+const hasFormatting = (html) => /<(b|i|u|s|sub|sup|ul|ol|li|blockquote|a|table|img|hr|h[1-3]|span|font)[\s>]|\sstyle="/.test(html);
+
+let savedRange = null;
 
 function setEditorText(text) {
   const ed = $('#comp-body');
   ed.replaceChildren();
   ed.textContent = text || '';
+  savedRange = null;
 }
 
 function focusEditorStart() {
@@ -99,55 +157,20 @@ function focusEditorStart() {
   ed.scrollTop = 0;
 }
 
-const FMT_STATE = { bold: 'bold', italic: 'italic', underline: 'underline', insertUnorderedList: 'ul', insertOrderedList: 'ol' };
-
-function refreshFormatButtons() {
-  const ed = $('#comp-body');
-  const inside = ed.contains(getSelection().anchorNode);
-  $$('#comp-fmt button[data-cmd]').forEach((b) => {
-    const on = inside && FMT_STATE[b.dataset.cmd] && document.queryCommandState(b.dataset.cmd);
-    b.setAttribute('aria-pressed', String(!!on));
-  });
-}
-
-function formatLink() {
-  const ed = $('#comp-body');
+function saveRange() {
   const sel = getSelection();
-  const saved = sel.rangeCount && ed.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
-  let url = (prompt('Link address (https://… or mailto:…)', 'https://') || '').trim();
-  if (!url || url === 'https://') return;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
-  if (!safeHref(url)) { setStatus('Only http, https and mailto links are allowed.', true); return; }
-  ed.focus();
-  if (saved) { sel.removeAllRanges(); sel.addRange(saved); }
-  if (sel.isCollapsed) document.execCommand('insertHTML', false, `<a href="${escHtml(url)}">${escHtml(url)}</a>`);
-  else document.execCommand('createLink', false, url);
-  comp.dirty = true;
+  if (sel.rangeCount && $('#comp-body').contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange();
 }
 
-function formatCommand(cmd) {
-  const ed = $('#comp-body');
-  ed.focus();
-  document.execCommand('styleWithCSS', false, false);
-  if (cmd === 'link') formatLink();
-  else if (cmd === 'quote') document.execCommand('formatBlock', false, 'blockquote');
-  else if (cmd === 'clear') { document.execCommand('removeFormat'); document.execCommand('unlink'); }
-  else document.execCommand(cmd);
-  comp.dirty = true;
-  refreshFormatButtons();
+function restoreRange() {
+  if (!savedRange) return;
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(savedRange);
 }
-
-$$('#comp-fmt button[data-cmd]').forEach((b) => {
-  b.addEventListener('mousedown', (e) => e.preventDefault());
-  b.addEventListener('click', () => formatCommand(b.dataset.cmd));
-});
-document.addEventListener('selectionchange', () => { if ($('#dlg-compose').open) refreshFormatButtons(); });
 
 // Pasted text goes in as plain text so no foreign markup or styles get into the message.
 $('#comp-body').addEventListener('paste', (e) => {
   e.preventDefault();
   document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
-});
-$('#comp-body').addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); formatCommand('link'); }
 });

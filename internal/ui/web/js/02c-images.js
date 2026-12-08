@@ -53,20 +53,32 @@ function trustMenuItems(msg) {
 }
 
 const IMAGE_STATE_TEXT = {
-  all: 'Remote images are shown for this message.',
-  sender: 'Remote images are shown because you trust the sender.',
-  trusted: 'Remote images are shown from your trusted sources.',
-  partial: 'Some remote images are shown (trusted sources only).',
+  blocked: 'Remote images are blocked',
+  all: 'Remote images are shown for this message',
+  sender: 'Remote images are shown because you trust the sender',
+  trusted: 'Remote images are shown from your trusted sources',
+  partial: 'Some remote images are shown (trusted sources only)',
 };
 
-function imageNotice(msg) {
-  if (!msg.remote || !msg.remote.length) return null;
+// What to show, hide or trust, as a menu. Nothing about images is shown inside the message itself.
+function imagesMenuItems(msg) {
   const loaded = msg.images !== 'blocked';
   const n = msg.remote.length;
-  const text = loaded ? IMAGE_STATE_TEXT[msg.images] : `Remote images are blocked to protect your privacy (${n} source${n === 1 ? '' : 's'}).`;
-  return h('div', { class: 'notice images' },
-    h('span', { text }),
-    h('button', { id: 'btn-images', class: 'tool-btn', type: 'button', text: loaded ? 'Hide images' : 'Show images', on: { click: () => showMessage(msg.id, loaded ? 'none' : 'all') } }),
-    h('button', { id: 'btn-trust', class: 'tool-btn', type: 'button', text: 'Trust ▾', title: 'Choose which sources to trust', on: { click: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); popupMenu(trustMenuItems(msg), r.left, r.bottom + 2); } } }),
-    h('span', { class: 'notice-domains muted', text: 'Sources: ' + msg.remote.map((r) => r.domain + (r.trusted ? ' ✓' : '')).join(', ') }));
+  return [
+    { label: `${IMAGE_STATE_TEXT[msg.images] || IMAGE_STATE_TEXT.blocked} (${n} source${n === 1 ? '' : 's'})`, disabled: true },
+    { label: loaded ? 'Hide images' : 'Show images', run: () => showMessage(msg.id, loaded ? 'none' : 'all') },
+    '-',
+    ...trustMenuItems(msg),
+  ];
+}
+
+// The "Images" button in the message toolbar; only messages with remote images have it.
+function imagesButton(msg) {
+  if (!msg.remote || !msg.remote.length) return null;
+  const loaded = msg.images !== 'blocked';
+  return h('button', {
+    id: 'btn-images-menu', class: 'tool-btn', type: 'button', text: loaded ? 'Images shown ▾' : 'Images blocked ▾', 'aria-pressed': String(loaded),
+    title: 'Show or hide the remote images of this message, and choose sources to trust',
+    on: { click: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); popupMenu(imagesMenuItems(msg), r.left, r.bottom + 2); } },
+  });
 }

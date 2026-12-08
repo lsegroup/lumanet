@@ -254,6 +254,7 @@ func TestAPI(t *testing.T) {
 
 	var newsletter struct {
 		Subject, HTML, Frame string
+		FrameURL             string `json:"frameUrl"`
 		RemoteContent        bool
 		Account, Folder      string
 	}
@@ -270,6 +271,25 @@ func TestAPI(t *testing.T) {
 	if !newsletter.RemoteContent || !strings.Contains(newsletter.Frame, "data:image/png;base64,") ||
 		!strings.Contains(newsletter.Frame, "default-src 'none'") {
 		t.Fatalf("html message not prepared safely: remote=%v frame=%.200s", newsletter.RemoteContent, newsletter.Frame)
+	}
+
+	if !strings.HasSuffix(newsletter.FrameURL, "/frame") {
+		t.Fatalf("frameUrl %q", newsletter.FrameURL)
+	}
+	// The message is served as its own document so its image policy is the one in force, not the page's.
+	for _, c := range []struct{ query, want string }{{"", "img-src data:;"}, {"?images=all", "img-src data: https: http:;"}, {"?images=none", "img-src data:;"}} {
+		resp, err := h.client.Get(h.ts.URL + "/api/messages/" + itoa(int(found.ID)) + "/frame" + c.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		csp := resp.Header.Get("Content-Security-Policy")
+		if resp.StatusCode != 200 || !strings.Contains(csp, c.want) || !strings.Contains(csp, "frame-ancestors 'self'") ||
+			resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+			!strings.Contains(string(page), "data:image/png;base64,") {
+			t.Errorf("frame%s: %d csp=%q xfo=%q", c.query, resp.StatusCode, csp, resp.Header.Get("X-Frame-Options"))
+		}
 	}
 
 	var german struct{ Text, Subject string }

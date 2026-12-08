@@ -164,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/messages", s.handleMessages)
 	mux.HandleFunc("GET /api/messages/{id}", s.handleMessage)
+	mux.HandleFunc("GET /api/messages/{id}/frame", s.handleFrame)
 	mux.HandleFunc("GET /api/calendar", s.handleCalendar)
 	mux.HandleFunc("GET /api/messages/{id}/reply", s.handleReply)
 	mux.HandleFunc("GET /api/messages/{id}/attachments/{n}", s.handleAttachment)

@@ -41,13 +41,19 @@ await new Promise((r) => (ws.onopen = r));
 let id = 0;
 const pending = new Map();
 const problems = [];
+const imgLogs = []; // browser messages about the demo tracking image (console noise filter)
+const frameNet = []; // network events of the message frame, which is a browser target of its own
 ws.onmessage = (m) => {
   const msg = JSON.parse(m.data);
   if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); return; }
+  if (msg.sessionId && msg.method === 'Network.requestWillBeSent') frameNet.push({ type: 'request', id: msg.params.requestId, url: msg.params.request.url });
+  if (msg.sessionId && msg.method === 'Network.loadingFailed') frameNet.push({ type: 'failed', id: msg.params.requestId, reason: msg.params.blockedReason || msg.params.errorText });
+  if (msg.sessionId) return;
   if (msg.method === 'Runtime.exceptionThrown') problems.push('exception: ' + (msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text));
   if (msg.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(msg.params.type)) problems.push('console.' + msg.params.type + ': ' + msg.params.args.map((a) => a.value ?? a.description).join(' '));
   if (msg.method === 'Log.entryAdded' && ['error', 'warning'].includes(msg.params.entry.level)) {
     const text = msg.params.entry.text;
+    if (/tracker\.example/.test(text + ' ' + (msg.params.entry.url || ''))) imgLogs.push(text + ' ' + (msg.params.entry.url || ''));
     // The negative tests below deliberately trigger HTTP 400 answers; anything else is a problem.
     if (/status of 400 \(Bad Request\)/.test(text)) return;
     if (/tracker\.example.*Content Security Policy/.test(text)) return; // the blocked tracking pixel: the privacy protection working
@@ -56,6 +62,7 @@ ws.onmessage = (m) => {
   }
 };
 const send = (method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+const sessionSend = (sessionId, method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params, sessionId })); });
 const ev = async (expr) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'eval failed: ' + expr);
@@ -67,6 +74,22 @@ const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { typ
 const rect = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; })()`);
 // True when the element is really on screen: the browser's own hit test finds it (or a child) at its centre.
 const vis = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; const r = el.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!t && el.contains(t); })()`);
+const frameInfo = () => ev(`(async () => { const f = document.querySelector('#message-pane iframe'); const r = await fetch(f.getAttribute('src'), { credentials: 'same-origin' }); return { src: f.getAttribute('src'), csp: r.headers.get('content-security-policy'), html: await r.text() }; })()`);
+// What the message frame asks the network for. The frame is its own browser target, so attach to it and reload it.
+const imageRequest = async () => {
+  const t = (await send('Target.getTargets')).result.targetInfos.find((x) => x.type === 'iframe' && /\/frame/.test(x.url));
+  const sessionId = (await send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).result.sessionId;
+  frameNet.length = 0;
+  await sessionSend(sessionId, 'Network.enable');
+  await ev("(() => { const f = document.querySelector('#message-pane iframe'); f.src = f.getAttribute('src'); })()");
+  await sleep(2500);
+  const req = frameNet.find((e) => e.type === 'request' && /tracker\.example/.test(e.url));
+  const failed = req && frameNet.find((e) => e.type === 'failed' && e.id === req.id);
+  await send('Target.detachFromTarget', { sessionId });
+  return { requested: !!req, reason: failed ? failed.reason : null };
+};
+const menuItems = () => ev("[...document.querySelectorAll('.menu.popup .menu-item')].map((i) => i.textContent.replace(/^✓/, ''))");
+const clickMenu = (re) => ev(`[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => ${re}.test(i.textContent)).click()`);
 const shot = async (name) => {
   const r = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
@@ -119,27 +142,40 @@ await sleep(900);
 await ev("document.querySelector('#message-list .row').click()");
 await sleep(900);
 const msg = await ev(`(() => { const f = document.querySelector('#message-pane iframe'); return { h2: document.querySelector('#message-pane h2')?.textContent,
-  sandbox: f?.getAttribute('sandbox'), notice: document.querySelector('#message-pane .notice')?.textContent, embedded: f?.srcdoc.includes('data:image/png') }; })()`);
-check('HTML message opens in a sandboxed frame without scripts', msg.sandbox === 'allow-popups allow-popups-to-escape-sandbox' && msg.embedded, JSON.stringify(msg));
-check('remote content notice shown', /blocked/i.test(msg.notice || ''));
+  sandbox: f?.getAttribute('sandbox'), notice: document.querySelector('#message-pane .notice')?.textContent, images: document.querySelector('#btn-images-menu')?.textContent }; })()`);
+const fr0 = await frameInfo();
+check('HTML message opens in a sandboxed frame without scripts', msg.sandbox === 'allow-popups allow-popups-to-escape-sandbox' && fr0.html.includes('data:image/png') && /default-src 'none'/.test(fr0.csp), JSON.stringify({ sandbox: msg.sandbox, csp: fr0.csp }));
+check('the message is its own document with its own image policy (blocked by default)', /^\/api\/messages\/\d+\/frame$/.test(fr0.src) && /img-src data:;/.test(fr0.csp), JSON.stringify(fr0.src + ' ' + fr0.csp));
+check('the header toolbar has an Images button saying remote images are blocked', msg.images === 'Images blocked ▾');
+check('nothing about blocked or trusted images is written inside the message area', msg.notice === undefined && await ev("!document.querySelector('#message-pane .msg-body').textContent.includes('Remote images')"));
 await shot('2-message');
 
-// ---- remote images: show / hide, trusted sources ----
-await ev("document.querySelector('#btn-images').click()");
-await sleep(900);
-const imgOn = await ev(`(() => { const f = document.querySelector('#message-pane iframe'); return { csp: /img-src data: https: http:;/.test(f.srcdoc), btn: document.querySelector('#btn-images')?.textContent, notice: document.querySelector('#message-pane .notice')?.textContent }; })()`);
-check('Show images lets the remote images of this message load', imgOn.csp && imgOn.btn === 'Hide images' && /shown for this message/.test(imgOn.notice), JSON.stringify(imgOn));
-await ev("document.querySelector('#btn-images').click()");
-await sleep(700);
-check('Hide images blocks them again', await ev("(() => { const f = document.querySelector('#message-pane iframe'); return /img-src data:;/.test(f.srcdoc) && document.querySelector('#btn-images').textContent === 'Show images'; })()"));
-await ev("document.querySelector('#btn-trust').click()");
+// ---- remote images: show / hide / trust, all from the Images menu ----
+await ev("document.querySelector('#btn-images-menu').click()");
 await sleep(300);
-const tm = await ev("[...document.querySelectorAll('.menu.popup .menu-item')].map((i) => i.textContent)");
-check('Trust lists the sender and every image source', tm.some((t) => /Trust the sender/.test(t)) && tm.some((t) => /tracker\.example/.test(t)) && tm.some((t) => /Manage trusted sources/.test(t)), JSON.stringify(tm));
-await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => /tracker\\.example/.test(i.textContent)).click()");
-await sleep(1200);
-const tr = await ev(`(() => ({ srcdoc: document.querySelector('#message-pane iframe').srcdoc, notice: document.querySelector('#message-pane .notice')?.textContent, list: trustedList() }))()`);
-check('trusting an image source loads its images at once and remembers it', /img-src data: https:\/\/tracker\.example http:\/\/tracker\.example;/.test(tr.srcdoc) && /trusted sources/.test(tr.notice) && tr.list.includes('tracker.example'), JSON.stringify({ notice: tr.notice, list: tr.list }));
+const im = await menuItems();
+check('the Images menu offers Show images, the sender and every image source', im.some((t) => /Remote images are blocked/.test(t)) && im.includes('Show images') && im.some((t) => /Trust the sender/.test(t)) && im.some((t) => /tracker\.example/.test(t)), JSON.stringify(im));
+check('and that menu is really visible', await vis('.menu.popup .menu-item'));
+await clickMenu('/^Show images$/');
+await sleep(900);
+const fi = await frameInfo();
+const shown = await imageRequest();
+check('Show images lets the browser really request the images (not blocked by a policy)', /img-src data: https: http:;/.test(fi.csp) && /\?images=all$/.test(fi.src) && shown.requested && shown.reason !== 'csp', JSON.stringify({ csp: fi.csp, src: fi.src, shown }));
+check('the toolbar button then says the images are shown', (await ev("document.querySelector('#btn-images-menu').textContent")) === 'Images shown ▾');
+await ev("document.querySelector('#btn-images-menu').click()");
+await sleep(300);
+await clickMenu('/^Hide images$/');
+await sleep(900);
+const fh = await frameInfo();
+const hidden = await imageRequest();
+check('Hide images blocks them again: the browser refuses the image by policy', /img-src data:;/.test(fh.csp) && /\?images=none$/.test(fh.src) && hidden.reason === 'csp', JSON.stringify({ csp: fh.csp, hidden }));
+await ev("document.querySelector('#btn-images-menu').click()");
+await sleep(300);
+await clickMenu('/Trust the image source tracker/');
+await sleep(1500);
+const ft = await frameInfo();
+const tr = await ev("({ list: trustedList(), btn: document.querySelector('#btn-images-menu').textContent })");
+check('trusting an image source loads its images at once and remembers it', /img-src data: https:\/\/tracker\.example http:\/\/tracker\.example;/.test(ft.csp) && tr.list.includes('tracker.example') && tr.btn === 'Images shown ▾', JSON.stringify({ csp: ft.csp, tr }));
 await ev("openSettings('trusted')");
 await sleep(300);
 check('your own account domains are listed as always trusted', await ev("/always trusted/.test(document.querySelector('#tab-trusted').textContent) && ownDomains().length > 0"));

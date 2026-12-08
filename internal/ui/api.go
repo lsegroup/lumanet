@@ -233,12 +233,13 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := struct {
 		*Body
-		ID      int64  `json:"id"`
-		Account string `json:"account"`
-		Folder  string `json:"folder"`
-		Frame   string `json:"frame"`
-		Images  string `json:"images"`
-		Remote  []struct {
+		ID       int64  `json:"id"`
+		Account  string `json:"account"`
+		Folder   string `json:"folder"`
+		Frame    string `json:"frame"`
+		FrameURL string `json:"frameUrl"`
+		Images   string `json:"images"`
+		Remote   []struct {
 			Domain  string `json:"domain"`
 			Trusted bool   `json:"trusted"`
 		} `json:"remote"`
@@ -260,6 +261,10 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		csp, state := imageSources(r.URL.Query().Get("images"), body.RemoteDomains, trusted, body.FromDomain)
 		resp.Images = state
 		resp.Frame = FrameDocumentImages(body.HTML, csp)
+		resp.FrameURL = fmt.Sprintf("/api/messages/%d/frame", id)
+		if mode := r.URL.Query().Get("images"); mode == "all" || mode == "none" {
+			resp.FrameURL += "?images=" + mode
+		}
 	}
 	writeJSON(w, 200, resp)
 }

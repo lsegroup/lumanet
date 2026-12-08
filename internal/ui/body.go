@@ -51,6 +51,8 @@ type Body struct {
 	RemoteDomains []string     `json:"remoteDomains"`
 }
 
+var tableRe = regexp.MustCompile(`(?i)<table[\s>]`)
+
 var remoteRe = regexp.MustCompile(`(?i)(<img[^>]+src\s*=\s*["']?\s*https?://|url\(\s*["']?\s*https?://|<link[^>]+href\s*=\s*["']?\s*https?://)`)
 
 // remoteHostRe captures the host of every remote image or stylesheet.
@@ -205,10 +207,15 @@ func FrameDocument(html string) string { return FrameDocumentImages(html, "data:
 
 // FrameDocumentImages is FrameDocument with a chosen img-src policy (see imageSources).
 func FrameDocumentImages(html, imgSrc string) string {
+	// A designed newsletter (tables) fills the frame itself; plain mail gets a margin so the text does not touch the edge.
+	margin := "12px"
+	if tableRe.MatchString(html) {
+		margin = "0"
+	}
 	return `<!doctype html><html><head><meta charset="utf-8">` +
 		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ` + imgSrc + `; style-src 'unsafe-inline'; font-src data:">` +
 		`<meta name="referrer" content="no-referrer"><base target="_blank">` +
-		`<style>body{margin:12px;font:14px/1.45 system-ui,sans-serif;word-wrap:break-word}img{max-width:100%;height:auto}</style>` +
+		`<style>body{margin:` + margin + `;font:14px/1.45 system-ui,sans-serif;word-wrap:break-word}img{max-width:100%;height:auto}</style>` +
 		`</head><body>` + html + `</body></html>`
 }
 

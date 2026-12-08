@@ -47,18 +47,17 @@ async function showMessage(id, images) {
       h('button', { class: 'tool-btn', type: 'button', text: 'Print', on: { click: () => printCurrent() } }),
       h('button', { class: 'tool-btn', type: 'button', text: 'Archive', on: { click: () => actOn('archive') } }),
       h('button', { class: 'tool-btn danger', type: 'button', text: 'Delete', on: { click: () => actOn('trash') } }),
+      imagesButton(msg),
       h('button', { id: 'btn-more', class: 'tool-btn', type: 'button', text: 'More ▾', title: 'All actions for this message', on: { click: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); popupMenu(messageMenuItems(), r.left, r.bottom + 2); } } }));
     const head = h('div', { class: 'msg-head', on: { contextmenu: (e) => { e.preventDefault(); popupMenu(messageMenuItems(), e.clientX, e.clientY); } } }, actions, h('h2', { text: msg.subject || '(no subject)' }), meta,
       msg.attachments.length ? h('div', { class: 'chips' }, msg.attachments.map((a, i) => h('a', { class: 'chip', href: `/api/messages/${id}/attachments/${i}`, download: a.name, title: `Save ${a.name}`, text: `📎 ${a.name} (${fmtSize(a.size)})` }))) : null);
     const body = h('div', { class: 'msg-body' });
-    if (msg.frame) {
-      const frame = h('iframe', { sandbox: 'allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', title: 'Message content' });
-      frame.srcdoc = msg.frame;
-      body.append(frame);
+    if (msg.frameUrl) {
+      body.append(h('iframe', { sandbox: 'allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', title: 'Message content', src: msg.frameUrl }));
     } else {
       body.append(h('pre', { text: msg.text }));
     }
-    pane.replaceChildren(head, imageNotice(msg), body);
+    pane.replaceChildren(head, body);
     if (item && item.unread && store.get('markRead', '1') === '1') setFlags(id, { seen: true });
   } catch (e) {
     pane.replaceChildren(h('div', { class: 'empty' }, h('h3', { text: 'Cannot show this message' }), h('div', { text: e.message })));

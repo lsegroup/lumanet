@@ -33,6 +33,7 @@
   <main id="views">
     <section id="view-mail" class="view" hidden>
       <div class="toolbar">
+        <button id="btn-write" class="tool-btn primary" title="Write a new message">New message</button>
         <div class="search">
           <select id="mail-scope" aria-label="Search scope">
             <option value="all">Everywhere</option>
@@ -42,7 +43,6 @@
           <input id="mail-search" type="search" autocomplete="off" spellcheck="false"
                  placeholder="Search all mail   e.g. domain:example.com  from:alex  subject:&quot;contract&quot;">
         </div>
-        <button id="btn-write" class="tool-btn primary" title="Write a new message">New message</button>
         <button id="btn-sync" class="tool-btn" title="Sync all accounts (F5)">Sync</button>
       </div>
       <div id="mail-panes" class="panes" data-layout="classic">
@@ -61,12 +61,12 @@
 
     <section id="view-calendar" class="view" hidden>
       <div class="toolbar">
+        <button id="cal-new" class="tool-btn primary" title="Add an event">New event</button>
         <div class="seg">
           <button id="cal-today" class="tool-btn">Today</button>
           <button id="cal-prev" class="tool-btn" aria-label="Previous">&#9664;</button>
           <button id="cal-next" class="tool-btn" aria-label="Next">&#9654;</button>
         </div>
-        <button id="cal-new" class="tool-btn primary" title="Add an event">New event</button>
         <h2 id="cal-title"></h2>
         <span class="spacer"></span>
         <div class="seg">
@@ -292,6 +292,7 @@
         <button type="button" id="comp-discard" class="tool-btn" title="Discard this message">Discard</button>
         <button type="button" id="comp-more" class="tool-btn" title="Add Cc and Bcc">Cc / Bcc</button>
         <button type="button" id="comp-attach" class="tool-btn" title="Attach files">📎 Attachment</button>
+        <button type="button" id="comp-sigbtn" class="tool-btn" title="Add a signature to the end of the message">Signature ▾</button>
         <input type="file" id="comp-files" multiple hidden>
         <span class="spacer"></span>
         <h2 id="comp-title">New message</h2>
@@ -299,8 +300,8 @@
       <div class="form-grid compact">
         <label for="comp-from">From</label>
         <select id="comp-from"></select>
-        <label for="comp-sig">Signature</label>
-        <select id="comp-sig"></select>
+        <label for="comp-sig" hidden>Signature</label>
+        <select id="comp-sig" hidden></select>
         <label for="comp-to">To</label>
         <div class="inline"><input id="comp-to" placeholder="name@example.org, another@example.org"></div>
         <label for="comp-cc" class="opt" hidden>Cc</label>
@@ -315,6 +316,7 @@
       <div class="attach-row"><span id="comp-files-list" class="chips"></span></div>
       <div id="comp-result" role="status" aria-live="polite"></div>
     </form>
+    <div id="suggest" role="listbox" hidden></div>
   </dialog>
 
   <dialog id="dlg-fmt" aria-labelledby="fmt-title">
@@ -362,8 +364,6 @@
       </div>
     </form>
   </dialog>
-
-  <div id="suggest" role="listbox" hidden></div>
 
   <script src="/js/00-core.js"></script>
   <script src="/js/01-menus.js"></script>

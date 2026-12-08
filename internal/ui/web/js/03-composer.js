@@ -66,7 +66,10 @@ const comp = { inReplyTo: '', references: [], dirty: false, sending: false, file
 const MAX_ATTACH = 20 * 1024 * 1024;
 
 function compSet(id, v) { $('#comp-' + id).value = v || ''; }
-function compShowCc(on) { $$('#comp-form .opt').forEach((e) => { e.hidden = !on; }); }
+function compShowCc(on) {
+  $$('#comp-form .opt').forEach((e) => { e.hidden = !on; });
+  $('#comp-more').setAttribute('aria-pressed', String(on));
+}
 
 function openCompose(pre) {
   const from = $('#comp-from');
@@ -174,7 +177,15 @@ async function discardCompose() {
 }
 
 $('#btn-write').addEventListener('click', () => openCompose({}));
-$('#comp-more').addEventListener('click', () => { compShowCc(true); $('#comp-cc').focus(); });
+// Cc / Bcc switches on and off. Addresses in a hidden field would still be sent, so it refuses to hide them.
+$('#comp-more').addEventListener('click', () => {
+  if ($('#comp-cc').hidden) { compShowCc(true); $('#comp-cc').focus(); return; }
+  if ($('#comp-cc').value.trim() || $('#comp-bcc').value.trim()) {
+    $('#comp-result').replaceChildren(h('span', { class: 'bad', text: '✗ Remove the Cc and Bcc addresses first to hide those fields.' }));
+    return;
+  }
+  compShowCc(false);
+});
 $('#comp-send').addEventListener('click', sendCompose);
 $('#comp-draft').addEventListener('click', saveDraft);
 $('#comp-discard').addEventListener('click', discardCompose);
@@ -183,6 +194,8 @@ $('#comp-form').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendCompose(); }
   else if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
 });
+// The file chooser's own cancel event bubbles up here; only Escape on the window itself means "discard".
 $('#dlg-compose').addEventListener('cancel', (e) => {
+  if (e.target !== $('#dlg-compose')) return;
   if (comp.dirty) { e.preventDefault(); discardCompose(); }
 });

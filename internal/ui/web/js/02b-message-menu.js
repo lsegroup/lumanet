@@ -7,7 +7,8 @@
 function popupMenu(items, x, y) {
   closeMenu(false);
   const panel = renderPanel(items, 'popup');
-  document.body.append(panel);
+  // A full-screen modal dialog paints over everything outside it, so menus opened from the composer go inside it.
+  ($('#dlg-compose').open ? $('#dlg-compose') : document.body).append(panel);
   const r = panel.getBoundingClientRect();
   panel.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
   panel.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';

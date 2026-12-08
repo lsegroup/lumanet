@@ -64,7 +64,7 @@ function applySignature(name) {
   const sig = sigsOf($('#comp-from').value).find((s) => s.name === name);
   comp.sigSnap = '';
   comp.sigName = sig ? sig.name : '';
-  if (!sig || !sig.text) return;
+  if (!sig || !sig.text) { refreshSigButton(); return; }
   let el;
   if (sigIsHtml(sig.text)) {
     el = h('div', { 'data-sig': '1', 'data-html': '1', contenteditable: 'false' });
@@ -75,6 +75,7 @@ function applySignature(name) {
   body.append(el);
   if (body.firstChild === el) body.insertBefore(h('div', {}, h('br')), el);
   comp.sigSnap = el.innerHTML;
+  refreshSigButton();
 }
 
 function sigUntouched() {
@@ -87,12 +88,32 @@ function fillSignatureChoices() {
   const sel = $('#comp-sig'), list = sigsOf($('#comp-from').value);
   sel.replaceChildren(h('option', { value: '', text: 'None' }), ...list.map((s) => h('option', { value: s.name, text: s.name })));
   sel.value = list.some((s) => s.name === comp.sigName) ? comp.sigName : '';
-  $('#comp-sig').closest('.form-grid').querySelector('label[for=comp-sig]').hidden = list.length === 0;
-  sel.hidden = list.length === 0;
+  refreshSigButton();
 }
 $('#comp-sig').addEventListener('change', () => { applySignature($('#comp-sig').value); comp.dirty = true; });
 $('#comp-from').addEventListener('change', () => {
   const untouched = sigUntouched();
   fillSignatureChoices();
   if (untouched) applySignature($('#comp-sig').value);
+});
+
+function refreshSigButton() {
+  const on = !!$('#comp-sig').value;
+  const b = $('#comp-sigbtn');
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? 'Signature ✓ ▾' : 'Signature ▾';
+}
+
+// The Signature button: a menu of this account's signatures. The hidden select keeps the choice.
+$('#comp-sigbtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const list = sigsOf($('#comp-from').value), cur = $('#comp-sig').value;
+  const pick = (name) => () => { $('#comp-sig').value = name; applySignature(name); comp.dirty = true; };
+  const r = e.currentTarget.getBoundingClientRect();
+  popupMenu([
+    { label: 'None', checked: cur === '', run: pick('') },
+    ...list.map((s) => ({ label: s.name, checked: cur === s.name, run: pick(s.name) })),
+    '-',
+    { label: list.length ? 'Manage signatures…' : 'Add a signature…', run: () => openSettings('signatures') },
+  ], r.left, r.bottom + 2);
 });

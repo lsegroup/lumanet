@@ -286,6 +286,7 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	occ, _ := calendar.Agenda(events, from, to)
+	occ = dedupeOccurrences(occ)
 	cols, _ := s.ws.Calendar.Collections("")
 	names, colors := map[string]string{}, map[string]string{}
 	for _, c := range cols {

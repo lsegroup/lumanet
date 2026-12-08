@@ -52,7 +52,7 @@ function openColorPop(btn, cmd) {
     h('div', { class: 'swatches' }, PALETTE.map((c) => h('button', { class: 'swatch', type: 'button', title: c, 'aria-label': c, style: { background: c }, on: { mousedown: (e) => e.preventDefault(), click: () => pick(c) } }))),
     cmd === 'hiliteColor' ? h('button', { class: 'tool-btn', type: 'button', text: 'No highlight', on: { mousedown: (e) => e.preventDefault(), click: () => pick('transparent') } }) : null,
     h('div', { class: 'color-custom' }, custom, h('button', { class: 'tool-btn', type: 'button', text: 'Apply', on: { click: apply } })));
-  document.body.append(colorPop);
+  $('#dlg-compose').append(colorPop);
   const r = btn.getBoundingClientRect(), w = colorPop.getBoundingClientRect().width;
   colorPop.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px';
   colorPop.style.top = r.bottom + 2 + 'px';

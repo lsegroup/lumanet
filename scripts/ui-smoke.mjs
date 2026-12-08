@@ -65,6 +65,8 @@ const key = (k, code, vk) => send('Input.dispatchKeyEvent', { type: 'keyDown', k
   .then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk }));
 const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, ...extra });
 const rect = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; })()`);
+// True when the element is really on screen: the browser's own hit test finds it (or a child) at its centre.
+const vis = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; const r = el.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!t && el.contains(t); })()`);
 const shot = async (name) => {
   const r = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
@@ -424,13 +426,14 @@ check('Bold in the toolbar formats the selection; the plain text part stays clea
 await ev("(() => { const b = document.querySelector('#comp-body'); b.focus(); document.execCommand('selectAll'); })()");
 await ev("document.querySelector('#comp-fmt [data-cmd=foreColor]').click()");
 await sleep(200);
-check('the text color button opens a palette', (await ev("document.querySelectorAll('.color-pop .swatch').length")) === 32);
+check('the text color button opens a palette, really visible above the composer', (await ev("document.querySelectorAll('.color-pop .swatch').length")) === 32 && await vis('.color-pop .swatch'));
 await ev("document.querySelectorAll('.color-pop .swatch')[8].click()");
 await sleep(200);
 const col = await ev("editorHtml(document.querySelector('#comp-body'))");
 check('picking a color colors the selected text', /style="color:rgb\(230, 0, 0\)"/.test(col) && !(await ev("!!document.querySelector('.color-pop')")), col);
 await ev("document.querySelector('#comp-fmt [data-cmd=table]').click()");
 await sleep(250);
+check('the Table menu is really visible above the composer', await vis('.menu.popup .menu-item'));
 await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => /Insert table/.test(i.textContent)).click()");
 await sleep(300);
 check('Insert table asks for rows and columns in an in-app window', await ev("document.querySelector('#dlg-fmt').open && !!document.querySelector('#fmt-rows') && !!document.querySelector('#fmt-cols')"));
@@ -457,6 +460,7 @@ await shot('4e-compose-full');
 await ev("(() => { const t = document.querySelector('#comp-to'); t.focus(); t.value = 'alex'; t.dispatchEvent(new Event('input', {bubbles: true})); })()");
 await sleep(700);
 const sug = await ev("({ shown: !document.querySelector('#suggest').hidden, items: [...document.querySelectorAll('#suggest .opt')].map((o) => o.textContent) })");
+check('the suggestions are really visible above the composer', await vis('#suggest .opt'));
 check('typing a name in To suggests matching people', sug.shown && sug.items.some((t) => t.includes('alex@northwind.example')), JSON.stringify(sug));
 await key('Enter', 'Enter', 13);
 await sleep(300);
@@ -475,12 +479,12 @@ await sleep(400);
 check('confirming Discard closes the composer', !(await ev("document.querySelector('#dlg-compose').open")));
 
 // ---- composer: top bar order, Draft, signature never added on its own, typing ----
-check('the Mail tab has a New message button', (await ev("document.querySelector('#btn-write').textContent")) === 'New message');
+check('the Mail tab has a New message button, first on the left of its toolbar', (await ev("document.querySelector('#btn-write').textContent")) === 'New message' && await ev("document.querySelector('#btn-write').getBoundingClientRect().left < document.querySelector('#mail-scope').getBoundingClientRect().left"));
 await ev(`state.accounts.forEach((a) => { a.signatures = [{ name: 'HTML', text: '<table cellpadding="0" cellspacing="0"><tr><td id="sigdiv" width="1" style="background:#1a5fad"></td><td><img src="{{LSE_Group_Corporation}}" width="100"></td></tr></table>' }, { name: 'Plain', text: 'Ana\\nCTO' }]; a.defaultSignature = 'HTML'; })`);
 await ev("document.querySelector('#btn-write').click()");
 await sleep(400);
-const order = await ev(`(() => { const ids = ['comp-send', 'comp-draft', 'comp-discard', 'comp-more', 'comp-attach']; const r = ids.map((i) => document.getElementById(i).getBoundingClientRect()); return { texts: ids.map((i) => document.getElementById(i).textContent), asc: r.every((b, i) => i === 0 || b.x > r[i - 1].x), top: Math.round(r[0].top), sameRow: new Set(r.map((b) => Math.round(b.top))).size === 1 }; })()`);
-check('the first line is Send | Draft | Discard | Cc / Bcc | Attachment', order.texts.join('|') === 'Send|Draft|Discard|Cc / Bcc|📎 Attachment' && order.asc && order.sameRow, JSON.stringify(order));
+const order = await ev(`(() => { const ids = ['comp-send', 'comp-draft', 'comp-discard', 'comp-more', 'comp-attach', 'comp-sigbtn']; const r = ids.map((i) => document.getElementById(i).getBoundingClientRect()); return { texts: ids.map((i) => document.getElementById(i).textContent), asc: r.every((b, i) => i === 0 || b.x > r[i - 1].x), top: Math.round(r[0].top), sameRow: new Set(r.map((b) => Math.round(b.top))).size === 1 }; })()`);
+check('the first line is Send | Draft | Discard | Cc / Bcc | Attachment | Signature', order.texts.join('|') === 'Send|Draft|Discard|Cc / Bcc|📎 Attachment|Signature ▾' && order.asc && order.sameRow, JSON.stringify(order));
 check('the signature is not added by itself, even when one is marked as default', await ev("!document.querySelector('#comp-body [data-sig]') && document.querySelector('#comp-sig').value === ''"));
 await ev("focusEditorStart(); document.execCommand('insertText', false, 'Hi')");
 check('the message body can be typed in', (await ev("editorText(document.querySelector('#comp-body'))")).startsWith('Hi'));
@@ -489,6 +493,30 @@ await sleep(200);
 const sg = await ev(`(() => { const b = document.querySelector('#comp-body'), sig = b.querySelector('[data-sig]'), d = sig && sig.querySelector('#sigdiv'); return { has: !!sig, src: sig && sig.querySelector('img').getAttribute('src'), divW: d && Math.round(d.getBoundingClientRect().width), minW: d && getComputedStyle(d).minWidth, editableBefore: sig && b.firstChild !== sig, text: editorText(b).slice(0, 3), html: editorHtml(b) }; })()`);
 check('a chosen HTML signature keeps its layout (the 1 px divider stays thin) and shows the company logo', sg.has && sg.src === '/brand/lse-logo-256.png' && sg.divW <= 3 && sg.minW !== '36px', JSON.stringify(sg));
 check('choosing it keeps what was typed and leaves an editable line above it', sg.editableBefore && sg.text === 'Hi\n' && sg.html.includes('src="/brand/lse-logo-256.png"'), JSON.stringify(sg));
+await ev("document.querySelector('#comp-sigbtn').click()");
+await sleep(250);
+const sm = await ev("[...document.querySelectorAll('.menu.popup .menu-item')].map((i) => i.textContent.replace(/^✓/, ''))");
+check("the Signature button opens a menu of this account's signatures", ['None', 'HTML', 'Plain', 'Manage signatures…'].every((l) => sm.some((t) => t.startsWith(l))), JSON.stringify(sm));
+check('and that menu is really visible above the composer', await vis('.menu.popup .menu-item'));
+await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => i.textContent.includes('Plain')).click()");
+await sleep(250);
+check('picking Plain swaps the signature and marks the button', await ev("document.querySelector('#comp-body [data-sig]')?.textContent.startsWith('-- ') && document.querySelector('#comp-sigbtn').getAttribute('aria-pressed') === 'true'"));
+
+await ev("document.querySelector('#comp-more').click()");
+await sleep(150);
+check('Cc / Bcc turns the fields on', await ev("!document.querySelector('#comp-cc').hidden && document.querySelector('#comp-more').getAttribute('aria-pressed') === 'true'"));
+await ev("document.querySelector('#comp-more').click()");
+await sleep(150);
+check('and a second click turns them off again', await ev("document.querySelector('#comp-cc').hidden && document.querySelector('#comp-bcc').hidden"));
+await ev("document.querySelector('#comp-more').click(); document.querySelector('#comp-cc').value = 'x@y.org'; document.querySelector('#comp-more').click()");
+await sleep(150);
+check('with an address inside it refuses to hide them and says why', await ev("!document.querySelector('#comp-cc').hidden && /Remove the Cc/.test(document.querySelector('#comp-result').textContent)"));
+await ev("document.querySelector('#comp-cc').value = ''; document.querySelector('#comp-more').click()");
+await sleep(100);
+await ev("document.querySelector('#comp-files').dispatchEvent(new Event('cancel', { bubbles: true }))");
+await sleep(300);
+check('cancelling the file chooser does not ask to discard the message', await ev("!document.querySelector('#dlg-confirm').open && document.querySelector('#dlg-compose').open"));
+
 await ev("document.querySelector('#comp-to').value = 'bob@example.net'");
 await ev("document.querySelector('#comp-draft').click()");
 await sleep(600);
@@ -499,11 +527,12 @@ await ev("document.querySelector('#dlg-confirm button[value=ok]').click()");
 await sleep(300);
 
 // ---- every tab has its New button, in the same place ----
-for (const [view, id, text] of [['calendar', 'cal-new', 'New event'], ['contacts', 'btn-newcontact', 'New contact']]) {
+for (const [view, id, text, next] of [['calendar', 'cal-new', 'New event', 'cal-today'], ['contacts', 'btn-newcontact', 'New contact', 'btn-import']]) {
   await ev(`setView('${view}')`);
   await sleep(500);
   const nb = await ev(`(() => { const b = document.getElementById('${id}'), r = b.getBoundingClientRect(); return { text: b.textContent, visible: r.width > 0 && r.height > 0, primary: b.classList.contains('primary') }; })()`);
   check(`the ${view} tab shows a primary "${text}" button`, nb.text === text && nb.visible && nb.primary, JSON.stringify(nb));
+  check(`and it is the first thing on the left of the ${view} toolbar`, await ev(`document.getElementById('${id}').getBoundingClientRect().left < document.getElementById('${next}').getBoundingClientRect().left`));
   await ev(`document.getElementById('${id}').click()`);
   await sleep(300);
   check(`"${text}" reacts: it opens its form, or the status bar explains why not (demo data is read-only)`, await ev("[...document.querySelectorAll('dialog')].some((d) => d.open) || /cannot be changed|account|no calendar/i.test(document.querySelector('#status-left').textContent)"));

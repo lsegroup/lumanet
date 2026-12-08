@@ -233,3 +233,63 @@ func firstNonEmpty(a, b string) string {
 	}
 	return b
 }
+
+// handleRedirect sends a received message on to other people (Resent-* headers).
+func (s *Server) handleRedirect(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		fail(w, 400, "Demo mode: nothing is sent.")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, 400, "bad id")
+		return
+	}
+	var in struct {
+		To string `json:"to"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		fail(w, 400, "Bad request.")
+		return
+	}
+	m, err := s.ws.Mail.Get(id)
+	if err != nil {
+		fail(w, 404, "no such message")
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	acct := cfg.Find(m.Account)
+	switch {
+	case acct == nil:
+		fail(w, 404, "No such account.")
+		return
+	case acct.AuthBlocked:
+		fail(w, 409, "This account is blocked after a failed login. Fix its password under Settings > Accounts.")
+		return
+	}
+	raw, err := s.ws.ReadMessage(id)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	if !s.sendMu.TryLock() {
+		fail(w, 409, "A message is already being sent.")
+		return
+	}
+	defer s.sendMu.Unlock()
+	msgID, err := s.ws.RedirectMail(r.Context(), *acct, raw, in.To)
+	switch {
+	case app.IsAuthError(err):
+		app.BlockAccount(cfg, acct.Name)
+		fail(w, 401, "The outgoing server rejected the password. The account is now blocked so it does not get locked; fix the password under Settings > Accounts.")
+		return
+	case err != nil:
+		fail(w, 502, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]string{"messageId": msgID})
+}

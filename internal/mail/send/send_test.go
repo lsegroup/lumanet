@@ -336,3 +336,24 @@ func btoi(b bool) int {
 	}
 	return 0
 }
+
+func TestBuildRedirect(t *testing.T) {
+	orig := "Received: from mx\r\nFrom: Carol <carol@example.net>\r\nTo: ana@example.org\r\nSubject: Hello\r\n\r\nBody\r\n"
+	out, id, err := BuildRedirect([]byte(orig), mail.Address{Name: "Ana", Address: "ana@example.org"},
+		[]*mail.Address{{Name: "Bob", Address: "bob@example.com"}}, time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{"Resent-Date: Tue, 08 Dec 2026 11:00:00 +0000\r\n", "Resent-From: \"Ana\" <ana@example.org>\r\n", "Resent-To: \"Bob\" <bob@example.com>\r\n", "Resent-Message-ID: <" + id + ">\r\n"} {
+		if !strings.HasPrefix(s, "Resent-") || !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	if !strings.HasSuffix(s, orig) {
+		t.Error("the original message must follow unchanged")
+	}
+	if _, _, err := BuildRedirect([]byte(orig), mail.Address{Address: "ana@example.org"}, nil, time.Now()); err == nil {
+		t.Error("no recipients must fail")
+	}
+}

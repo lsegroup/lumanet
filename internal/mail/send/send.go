@@ -224,6 +224,31 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 	return buf.Bytes(), messageID, nil
 }
 
+// BuildRedirect returns raw with a Resent-* header block in front (RFC 5322
+// section 3.6.6): the original message goes to the new recipients unchanged,
+// and it is marked as resent by from.
+func BuildRedirect(raw []byte, from mail.Address, to []*mail.Address, now time.Time) (out []byte, messageID string, err error) {
+	if len(to) == 0 {
+		return nil, "", errors.New("add at least one recipient")
+	}
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return nil, "", err
+	}
+	messageID = hex.EncodeToString(b) + "@" + domainOf(from.Address)
+	var rcpt []string
+	for _, a := range to {
+		rcpt = append(rcpt, a.String())
+	}
+	var buf bytes.Buffer
+	buf.WriteString("Resent-Date: " + now.Format(time.RFC1123Z) + "\r\n")
+	buf.WriteString("Resent-From: " + oneLine(from.String()) + "\r\n")
+	buf.WriteString("Resent-To: " + oneLine(strings.Join(rcpt, ", ")) + "\r\n")
+	buf.WriteString("Resent-Message-ID: <" + messageID + ">\r\n")
+	buf.Write(raw)
+	return buf.Bytes(), messageID, nil
+}
+
 type Server struct {
 	Host     string
 	Port     int

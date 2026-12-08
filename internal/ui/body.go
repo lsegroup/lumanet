@@ -45,9 +45,53 @@ type Body struct {
 	HTML          string       `json:"html"`
 	Attachments   []Attachment `json:"attachments"`
 	RemoteContent bool         `json:"remoteContent"`
+	ToList        []string     `json:"toList"`
+	CcList        []string     `json:"ccList"`
+	FromDomain    string       `json:"fromDomain"`
+	RemoteDomains []string     `json:"remoteDomains"`
 }
 
 var remoteRe = regexp.MustCompile(`(?i)(<img[^>]+src\s*=\s*["']?\s*https?://|url\(\s*["']?\s*https?://|<link[^>]+href\s*=\s*["']?\s*https?://)`)
+
+// remoteHostRe captures the host of every remote image or stylesheet.
+var remoteHostRe = regexp.MustCompile(`(?i)(?:<img[^>]+src\s*=\s*["']?\s*|url\(\s*["']?\s*|<link[^>]+href\s*=\s*["']?\s*)https?://([^/"'\s)>?#:]+)`)
+
+func remoteDomains(html string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, m := range remoteHostRe.FindAllStringSubmatch(html, -1) {
+		d := strings.ToLower(m[1])
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func addressList(h mail.Header, key string) []string {
+	list, err := h.AddressList(key)
+	if err != nil || len(list) == 0 {
+		if v := strings.TrimSpace(h.Get(key)); v != "" {
+			return []string{v}
+		}
+		return []string{}
+	}
+	out := make([]string, len(list))
+	for i, a := range list {
+		out[i] = a.String()
+	}
+	return out
+}
+
+func fromDomain(h mail.Header) string {
+	list, err := h.AddressList("From")
+	if err != nil || len(list) == 0 {
+		return ""
+	}
+	a := list[0].Address
+	return strings.ToLower(a[strings.LastIndex(a, "@")+1:])
+}
 
 func addresses(h mail.Header, key string) string {
 	list, err := h.AddressList(key)
@@ -74,6 +118,9 @@ func RenderMessage(raw []byte) (*Body, error) {
 		From:        addresses(h, "From"),
 		To:          addresses(h, "To"),
 		Cc:          addresses(h, "Cc"),
+		ToList:      addressList(h, "To"),
+		CcList:      addressList(h, "Cc"),
+		FromDomain:  fromDomain(h),
 		ReplyTo:     addresses(h, "Reply-To"),
 		MessageID:   strings.TrimSpace(h.Get("Message-Id")),
 		References:  strings.TrimSpace(h.Get("References")),
@@ -131,6 +178,7 @@ func RenderMessage(raw []byte) (*Body, error) {
 		b.HTML = strings.ReplaceAll(b.HTML, "cid:"+id, uri)
 	}
 	b.RemoteContent = remoteRe.MatchString(b.HTML)
+	b.RemoteDomains = remoteDomains(b.HTML)
 	return b, nil
 }
 
@@ -153,9 +201,12 @@ func partName(disposition, ct string) string {
 // FrameDocument wraps message HTML for a sandboxed, script-less iframe. The
 // policy allows only embedded (data:) images and inline styles, so remote
 // images (tracking pixels) are blocked.
-func FrameDocument(html string) string {
+func FrameDocument(html string) string { return FrameDocumentImages(html, "data:") }
+
+// FrameDocumentImages is FrameDocument with a chosen img-src policy (see imageSources).
+func FrameDocumentImages(html, imgSrc string) string {
 	return `<!doctype html><html><head><meta charset="utf-8">` +
-		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">` +
+		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ` + imgSrc + `; style-src 'unsafe-inline'; font-src data:">` +
 		`<meta name="referrer" content="no-referrer"><base target="_blank">` +
 		`<style>body{margin:12px;font:14px/1.45 system-ui,sans-serif;word-wrap:break-word}img{max-width:100%;height:auto}</style>` +
 		`</head><body>` + html + `</body></html>`

@@ -236,9 +236,29 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		Account string `json:"account"`
 		Folder  string `json:"folder"`
 		Frame   string `json:"frame"`
-	}{Body: body, ID: id, Account: m.Account, Folder: m.Folder}
+		Images  string `json:"images"`
+		Remote  []struct {
+			Domain  string `json:"domain"`
+			Trusted bool   `json:"trusted"`
+		} `json:"remote"`
+		SenderTrusted bool `json:"senderTrusted"`
+	}{Body: body, ID: id, Account: m.Account, Folder: m.Folder, Images: imagesBlocked}
+	cfg, _ := config.Load()
+	var trusted []string
+	if cfg != nil {
+		trusted = trustedDomains(cfg.Prefs)
+	}
+	for _, d := range body.RemoteDomains {
+		resp.Remote = append(resp.Remote, struct {
+			Domain  string `json:"domain"`
+			Trusted bool   `json:"trusted"`
+		}{d, domainTrusted(d, trusted)})
+	}
+	resp.SenderTrusted = body.FromDomain != "" && domainTrusted(body.FromDomain, trusted)
 	if body.HTML != "" {
-		resp.Frame = FrameDocument(body.HTML)
+		csp, state := imageSources(r.URL.Query().Get("images"), body.RemoteDomains, trusted, body.FromDomain)
+		resp.Images = state
+		resp.Frame = FrameDocumentImages(body.HTML, csp)
 	}
 	writeJSON(w, 200, resp)
 }
@@ -650,7 +670,7 @@ func firstAddresses(to string, n int) string {
 // prefKeys are the interface settings the browser may store.
 var prefKeys = map[string]bool{
 	"layout": true, "folderW": true, "listW": true, "listH": true, "view": true, "calMode": true,
-	"autoSyncMin": true, "markRead": true, "columns": true, "sort": true,
+	"autoSyncMin": true, "markRead": true, "columns": true, "sort": true, trustPref: true,
 }
 
 func (s *Server) handlePref(w http.ResponseWriter, r *http.Request) {

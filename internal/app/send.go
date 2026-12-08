@@ -41,6 +41,40 @@ func parseList(label, s string) ([]*mail.Address, error) {
 	return list, nil
 }
 
+// RedirectMail sends an existing message on to new recipients, unchanged apart
+// from the Resent-* headers. No copy is saved to Sent.
+func (w *Workspace) RedirectMail(ctx context.Context, a config.Account, raw []byte, to string) (string, error) {
+	list, err := parseList("To", to)
+	if err != nil {
+		return "", err
+	}
+	if len(list) == 0 {
+		return "", errors.New("Add at least one recipient.")
+	}
+	if len(list) > maxRecipients {
+		return "", fmt.Errorf("At most %d recipients per message.", maxRecipients)
+	}
+	pw, err := config.Password(a.Name)
+	if err != nil {
+		return "", fmt.Errorf("No saved password for this account (%v).", err)
+	}
+	from := mail.Address{Name: a.DisplayName, Address: a.Email}
+	out, id, err := send.BuildRedirect(raw, from, list, time.Now())
+	if err != nil {
+		return "", err
+	}
+	var rcpts []string
+	for _, r := range list {
+		rcpts = append(rcpts, r.Address)
+	}
+	host, port := a.SMTPAddr()
+	srv := send.Server{Host: host, Port: port, Username: a.Username, Password: pw}
+	if err := w.Deliver(ctx, srv, a.Email, rcpts, out); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // SendMail delivers the message through the account's outgoing server and
 // queues a copy for the server's Sent folder. A rejected password comes back
 // as an auth error; the caller must block the account.

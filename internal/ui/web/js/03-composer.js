@@ -120,8 +120,9 @@ $('#comp-files').addEventListener('change', (e) => {
 });
 
 async function composePayload() {
-  const html = editorHtml($('#comp-body'));
+  const { html, inline } = extractInlineImages(editorHtml($('#comp-body')));
   return {
+    inline,
     account: $('#comp-from').value, to: $('#comp-to').value, cc: $('#comp-cc').value, bcc: $('#comp-bcc').value,
     subject: $('#comp-subject').value, body: editorText($('#comp-body')), html: hasFormatting(html) ? html : '', inReplyTo: comp.inReplyTo, references: comp.references,
     attachments: await Promise.all(comp.files.map(async (f) => ({ name: f.name, data: toBase64(await f.file.arrayBuffer()) }))),

@@ -90,7 +90,8 @@ function styleAttr(n, extra) {
   return s ? ` style="${escHtml(s)}"` : '';
 }
 
-const numAttr = (n, name, max) => { const v = n.getAttribute(name); return v && /^\d{1,3}$/.test(v) && Number(v) <= max ? ` ${name}="${v}"` : ''; };
+const numAttr = (n, name, max) => { const v = n.getAttribute(name); return v && /^\d{1,4}$/.test(v) && Number(v) <= max ? ` ${name}="${v}"` : ''; };
+const IMG_SRC = /^(data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s"'<>]+)$/i;
 
 // The HTML part: only a fixed set of tags, attributes and styles survives; everything else keeps its text.
 function editorHtml(root) {
@@ -100,6 +101,10 @@ function editorHtml(root) {
     const tag = n.tagName;
     if (tag === 'BR') return '<br>';
     if (tag === 'HR') return '<hr>';
+    if (tag === 'IMG') {
+      const src = n.getAttribute('src') || '';
+      return IMG_SRC.test(src) ? `<img src="${escHtml(src)}" alt="${escHtml(n.getAttribute('alt') || '')}"${numAttr(n, 'width', 2000)}${numAttr(n, 'height', 2000)}${styleAttr(n)}>` : '';
+    }
     if (tag === 'SCRIPT' || tag === 'STYLE') return '';
     if (n.dataset && n.dataset.html) return `<br><div>${sanitizeSigHtml(n.innerHTML)}</div>`;
     const kids = [...n.childNodes].map(walk).join('');

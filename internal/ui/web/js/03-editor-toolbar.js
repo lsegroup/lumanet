@@ -99,7 +99,7 @@ function buildToolbar() {
     iconBtn('justifyLeft', 'Align left', alignIcon('left')), iconBtn('justifyCenter', 'Align center', alignIcon('center')), iconBtn('justifyRight', 'Align right', alignIcon('right')), sep(),
     iconBtn('insertUnorderedList', 'Bulleted list', '• List'), iconBtn('insertOrderedList', 'Numbered list', '1. List'),
     iconBtn('outdent', 'Decrease indent', '⇤'), iconBtn('indent', 'Increase indent', '⇥'), iconBtn('quote', 'Quote', '❝'), sep(),
-    iconBtn('link', 'Insert link (Ctrl+K)', '🔗'), iconBtn('table', 'Table', 'Table ▾'), iconBtn('insertHorizontalRule', 'Horizontal line', '―'),
+    iconBtn('link', 'Insert link (Ctrl+K)', '🔗 Link'), iconBtn('image', 'Insert a picture', '🖼 Image ▾'), iconBtn('table', 'Insert or edit a table', 'Table ▾'), iconBtn('insertHorizontalRule', 'Insert a horizontal line', '― Line'),
     iconBtn('clear', 'Clear formatting', 'Tx'));
   $$('#comp-fmt button[data-cmd]').forEach((b) => {
     b.addEventListener('mousedown', (e) => e.preventDefault());
@@ -109,6 +109,7 @@ function buildToolbar() {
       const cmd = b.dataset.cmd;
       if (cmd === 'link') formatLink();
       else if (cmd === 'table') tableMenu(b);
+      else if (cmd === 'image') imageMenu(b);
       else if (cmd === 'quote') runFormat('formatBlock', 'blockquote');
       else if (cmd === 'clear') { runFormat('removeFormat'); document.execCommand('unlink'); }
       else runFormat(cmd);

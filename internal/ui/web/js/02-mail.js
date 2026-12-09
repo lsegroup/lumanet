@@ -64,14 +64,14 @@ function renderFolders() {
       for (const child of [...n.children.values()].sort((a, b) => sortFolder(a.name, b.name))) {
         const k = key + '/' + path + child.name;
         const kids = child.children.size > 0;
-        const collapsed = state.expanded.has('-' + k);
+        const collapsed = !state.expanded.has('+' + k); // folders start closed; the account row uses '-' for "closed by the user"
         tree.append(treeRow({
           label: child.name, unread: child.unread, depth, twisty: kids ? (collapsed ? '▸' : '▾') : '',
           selected: !!child.folder && sameSel(state.sel, { kind: 'folder', account: acc.name, folder: child.folder.name }),
           onClick: () => child.folder
             ? selectFolder({ kind: 'folder', account: acc.name, folder: child.folder.name })
-            : (collapsed ? state.expanded.delete('-' + k) : state.expanded.add('-' + k), renderFolders()),
-          onTwisty: () => { collapsed ? state.expanded.delete('-' + k) : state.expanded.add('-' + k); renderFolders(); },
+            : (collapsed ? state.expanded.add('+' + k) : state.expanded.delete('+' + k), renderFolders()),
+          onTwisty: () => { collapsed ? state.expanded.add('+' + k) : state.expanded.delete('+' + k); renderFolders(); },
         }));
         if (kids && !collapsed) walk(child, depth + 1, path + child.name + '/');
       }

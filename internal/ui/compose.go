@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,6 +32,14 @@ type sendInput struct {
 	InReplyTo   string           `json:"inReplyTo"`
 	References  []string         `json:"references"`
 	Attachments []sendAttachment `json:"attachments"`
+	Inline      []sendInline     `json:"inline"`
+}
+
+// sendInline is a picture written into the message; the HTML refers to it as cid:<CID>.
+type sendInline struct {
+	CID  string `json:"cid"`
+	Name string `json:"name"`
+	Data string `json:"data"` // base64
 }
 
 type sendAttachment struct {
@@ -64,6 +73,48 @@ func decodeAttachments(w http.ResponseWriter, in []sendAttachment) ([]send.Attac
 		files = append(files, send.Attachment{Name: SafeFilename(a.Name), Data: data})
 	}
 	return files, true
+}
+
+var inlineCIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,80}@lumanet$`)
+
+const maxInlineImage = 10 << 20
+
+// decodeInline checks and decodes the pictures of a message. Together with the
+// attachments (used bytes) they stay within the same limit; on failure it has already answered.
+func decodeInline(w http.ResponseWriter, in []sendInline, files []send.Attachment) ([]send.Inline, bool) {
+	if len(in) > maxAttachments {
+		fail(w, 400, "Too many pictures in the message.")
+		return nil, false
+	}
+	total := 0
+	for _, f := range files {
+		total += len(f.Data)
+	}
+	var out []send.Inline
+	for _, im := range in {
+		name := SafeFilename(im.Name)
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		default:
+			fail(w, 400, "A picture in the message is not a PNG, JPEG, GIF or WebP file.")
+			return nil, false
+		}
+		data, err := base64.StdEncoding.DecodeString(im.Data)
+		if err != nil || !inlineCIDRe.MatchString(im.CID) {
+			fail(w, 400, "A picture in the message could not be read.")
+			return nil, false
+		}
+		if len(data) > maxInlineImage {
+			fail(w, 413, "A picture in the message is larger than 10 MB.")
+			return nil, false
+		}
+		if total += len(data); total > maxAttachmentTotal {
+			fail(w, 413, "The pictures and attachments are larger than 20 MB in total. Most mail servers refuse that.")
+			return nil, false
+		}
+		out = append(out, send.Inline{CID: im.CID, Name: name, Data: data})
+	}
+	return out, true
 }
 
 // brandSrcRe finds the company logo in a message: the editor shows it from the
@@ -104,6 +155,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	pictures, ok := decodeInline(w, in.Inline, files)
+	if !ok {
+		return
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		fail(w, 500, err.Error())
@@ -124,7 +179,8 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.sendMu.Unlock()
 
-	html, inline := embedBrandImages(in.HTML)
+	html, brand := embedBrandImages(in.HTML)
+	inline := append(pictures, brand...)
 	id, err := s.ws.SendMail(r.Context(), *acct, app.Outgoing{
 		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body, HTML: html, Inline: inline,
 		InReplyTo: in.InReplyTo, References: in.References, Attachments: files,
@@ -347,6 +403,10 @@ func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	pictures, ok := decodeInline(w, in.Inline, files)
+	if !ok {
+		return
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		fail(w, 500, err.Error())
@@ -357,7 +417,8 @@ func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "No such account.")
 		return
 	}
-	html, inline := embedBrandImages(in.HTML)
+	html, brand := embedBrandImages(in.HTML)
+	inline := append(pictures, brand...)
 	id, err := s.ws.SaveDraft(*acct, app.Outgoing{
 		Account: in.Account, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body, HTML: html, Inline: inline,
 		InReplyTo: in.InReplyTo, References: in.References, Attachments: files,

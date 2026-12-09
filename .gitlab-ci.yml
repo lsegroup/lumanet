@@ -1,6 +1,7 @@
 stages:
   - test
   - build
+  - mirror
 
 variables:
   GIT_STRATEGY: fetch
@@ -41,3 +42,21 @@ build:binaries:
       - dist/
     name: "lumanet-${CI_COMMIT_SHORT_SHA}"
     expire_in: 30 days
+
+# GitLab is the master; this keeps the public GitHub copy (github.com/lsegroup/lumanet) identical.
+# Needs the masked CI/CD variable GITHUB_MIRROR_TOKEN. Runs on every push to main and every tag,
+# independent of the tests, so GitHub never falls behind.
+mirror_github:
+  stage: mirror
+  needs: []
+  tags:
+    - Bucharest
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - bash scripts/mirror-to-github.sh
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG

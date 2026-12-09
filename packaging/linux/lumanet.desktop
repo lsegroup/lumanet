@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=lumanet
+GenericName=Mail, Calendar and Address book
+Comment=LSE Group workspace client
+Exec=lumanet ui
+Icon=lumanet
+Terminal=false
+Categories=Office;Email;Calendar;ContactManagement;
+Keywords=mail;email;calendar;contacts;
+StartupWMClass=lumanet
+StartupNotify=false

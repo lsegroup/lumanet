@@ -23,10 +23,11 @@ function showRecipients(msg) {
 }
 
 async function showMessage(id, images) {
-  const pane = $('#message-pane');
+  const inReader = readerOpen();
+  const pane = inReader ? $('#reader-pane') : $('#message-pane');
   try {
     const msg = await api.get('/api/messages/' + id + (images ? '?images=' + images : ''));
-    if (state.mail.selected !== id) return;
+    if (state.mail.selected !== id || readerOpen() !== inReader) return;
     const meta = h('dl', { class: 'msg-meta' },
       h('dt', { text: 'From' }), h('dd', { text: msg.from }),
       recipientRow('To', msg.toList, msg),
@@ -37,6 +38,7 @@ async function showMessage(id, images) {
     const item = state.mail.items.find((x) => x.id === id);
     state.mail.current = { id, account: msg.account, unread: item ? item.unread : false, flagged: item ? item.flagged : false };
     const actions = h('div', { class: 'msg-actions' },
+      inReader ? h('button', { id: 'btn-reader-close', class: 'tool-btn primary', type: 'button', text: '← Close', title: 'Back to the list (Esc)', on: { click: closeReader } }) : null,
       h('button', { class: 'tool-btn', type: 'button', text: 'Reply', on: { click: () => replyTo('reply') } }),
       h('button', { class: 'tool-btn', type: 'button', text: 'Reply all', on: { click: () => replyTo('all') } }),
       h('button', { class: 'tool-btn', type: 'button', text: 'Forward', on: { click: () => replyTo('forward') } }),

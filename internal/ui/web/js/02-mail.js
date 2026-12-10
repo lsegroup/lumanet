@@ -503,7 +503,7 @@ async function actOn(action, confirmPurge) {
   try {
     const r = await api.post('/api/messages/bulk', { ids, action, confirmPurge: !!confirmPurge });
     const ok = ids.filter((id) => !r.failed.some((f) => f.id === id));
-    if (moves) removeFromList(ok);
+    if (moves) { if (readerOpen()) closeReader(); removeFromList(ok); }
     else {
       for (const it of state.mail.items) {
         if (!ok.includes(it.id)) continue;

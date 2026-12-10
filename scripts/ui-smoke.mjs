@@ -228,6 +228,37 @@ check('redirecting in demo mode is refused with a clear message', /Demo mode/.te
 await ev("document.querySelector('#redir-cancel').click()");
 await sleep(200);
 
+// ---- full-window reader: double click (or Enter) on a message ----
+await ev("document.querySelector('#message-list .row.selected').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))");
+await sleep(1100);
+const rd = await ev(`(() => { const d = document.querySelector('#dlg-reader'), r = d.getBoundingClientRect(); const pane = document.querySelector('#reader-pane'); return { open: d.open, full: Math.round(r.width) === innerWidth && Math.round(r.height) === innerHeight, h2: pane.querySelector('h2')?.textContent, close: pane.querySelector('#btn-reader-close')?.textContent, body: !!pane.querySelector('.msg-body iframe, .msg-body pre'), bodyH: Math.round(pane.querySelector('.msg-body')?.getBoundingClientRect().height || 0), mainEmpty: document.querySelector('#message-pane').children.length === 0, dupIds: document.querySelectorAll('#btn-star').length }; })()`);
+check('a double click on a message opens it in a full-window reader', rd.open && rd.full && !!rd.h2 && rd.close === '← Close' && rd.body, JSON.stringify(rd));
+check('the message body gets most of the window', rd.bodyH > 400, JSON.stringify(rd));
+check('while it is open the list pane shows nothing, so there are no duplicate buttons', rd.mainEmpty && rd.dupIds === 1, JSON.stringify(rd));
+await ev("document.querySelector('#reader-pane #btn-more').click()");
+await sleep(250);
+check('More in the reader opens its menu, really visible above the reader', await vis('.menu.popup .menu-item') && (await menuItems()).some((t) => /^Reply/.test(t)));
+await key('Escape', 'Escape', 27);
+await sleep(200);
+check('Escape closes only the menu first', await ev("document.querySelector('#dlg-reader').open && !document.querySelector('.menu.popup')"));
+const replyPos = await ev("(() => { const r = [...document.querySelectorAll('#reader-pane .msg-actions .tool-btn')].find((b) => b.textContent === 'Reply').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+await mouse('mousePressed', replyPos.x, replyPos.y);
+await mouse('mouseReleased', replyPos.x, replyPos.y);
+await sleep(900);
+check('Reply from the reader opens the composer on top of it', await ev("document.querySelector('#dlg-compose').open && document.querySelector('#dlg-reader').open") && await vis('#comp-to'));
+await key('Escape', 'Escape', 27);
+await sleep(400);
+check('closing the untouched reply returns to the reader', await ev("!document.querySelector('#dlg-compose').open && document.querySelector('#dlg-reader').open"));
+await ev("document.querySelector('#btn-reader-close').click()");
+await sleep(900);
+check('Close returns to the list and the reading pane shows the message again', await ev("!document.querySelector('#dlg-reader').open && !!document.querySelector('#message-pane h2') && document.querySelector('#reader-pane').children.length === 0"));
+await ev("document.querySelector('#message-list').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
+await sleep(1000);
+check('Enter on a selected message opens the reader too', await ev("document.querySelector('#dlg-reader').open && !!document.querySelector('#reader-pane h2')"));
+await key('Escape', 'Escape', 27);
+await sleep(900);
+check('and Escape closes the reader', await ev("!document.querySelector('#dlg-reader').open && !!document.querySelector('#message-pane h2')"));
+
 // ---- printing: a real PDF from the browser engine ----
 const pdfText = async (name) => {
   const r = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });

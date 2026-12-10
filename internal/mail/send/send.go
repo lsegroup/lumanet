@@ -61,6 +61,7 @@ type Message struct {
 	Subject     string
 	Body        string // plain text
 	HTML        string // optional; when set the message is multipart/alternative
+	ICal        string // optional answer to an invitation (iCalendar, METHOD:REPLY), sent as a text/calendar alternative
 	InReplyTo   string
 	References  []string
 }
@@ -94,12 +95,25 @@ func crlf(s string) string {
 	return strings.ReplaceAll(s, "\n", "\r\n")
 }
 
-// writeAlternative writes the plain text part first and the HTML part last, as
-// mail clients expect, then closes iw.
-func writeAlternative(iw *gomail.InlineWriter, text, html string) error {
-	for _, part := range []struct{ ctype, data string }{{"text/plain", text}, {"text/html", html}} {
+// altPart is one version of the same content; the richest one goes last.
+type altPart struct{ ctype, data string }
+
+// alternatives lists the versions of the body: plain text first, then the HTML or the calendar answer.
+func (m Message) alternatives(text string) []altPart {
+	switch {
+	case m.HTML != "":
+		return []altPart{{"text/plain; charset=utf-8", text}, {"text/html; charset=utf-8", crlf(m.HTML)}}
+	case m.ICal != "":
+		return []altPart{{"text/plain; charset=utf-8", text}, {"text/calendar; method=REPLY; charset=utf-8", crlf(m.ICal)}}
+	}
+	return nil
+}
+
+// writeAlternative writes the parts in order, as mail clients expect, then closes iw.
+func writeAlternative(iw *gomail.InlineWriter, parts []altPart) error {
+	for _, part := range parts {
 		var ih gomail.InlineHeader
-		ih.Set("Content-Type", part.ctype+"; charset=utf-8")
+		ih.Set("Content-Type", part.ctype)
 		ih.Set("Content-Transfer-Encoding", "quoted-printable")
 		w, err := iw.CreatePart(ih)
 		if err != nil {
@@ -154,17 +168,17 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 	h.Set("MIME-Version", "1.0")
 
 	body := crlf(m.Body)
-	htmlBody := crlf(m.HTML)
+	alt := m.alternatives(body)
 	var buf bytes.Buffer
 
 	plain := len(m.Attachments) == 0 && len(m.Inline) == 0
 
-	if plain && htmlBody != "" {
+	if plain && len(alt) > 0 {
 		iw, err := gomail.CreateInlineWriter(&buf, h)
 		if err != nil {
 			return nil, "", err
 		}
-		if err := writeAlternative(iw, body, htmlBody); err != nil {
+		if err := writeAlternative(iw, alt); err != nil {
 			return nil, "", err
 		}
 		return buf.Bytes(), messageID, nil
@@ -190,12 +204,12 @@ func Build(m Message, now time.Time) (raw []byte, messageID string, err error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if htmlBody != "" {
+	if len(alt) > 0 {
 		iw, err := mw.CreateInline()
 		if err != nil {
 			return nil, "", err
 		}
-		if err := writeAlternative(iw, body, htmlBody); err != nil {
+		if err := writeAlternative(iw, alt); err != nil {
 			return nil, "", err
 		}
 	} else {

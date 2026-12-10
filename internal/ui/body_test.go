@@ -61,3 +61,44 @@ func TestFrameDocumentBlocksRemoteContent(t *testing.T) {
 		}
 	}
 }
+
+const inviteMail = "From: Martin <martin@example.com>\r\nTo: obecker@lumanet.info\r\nSubject: Invitation: Clinic review\r\nMIME-Version: 1.0\r\n" +
+	"Content-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n" +
+	"--a\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nYou are invited.\r\n" +
+	"--a\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\n\r\n" + inviteICS +
+	"--a--\r\n--m\r\nContent-Type: application/ics; name=\"invite.ics\"\r\nContent-Disposition: attachment; filename=\"invite.ics\"\r\n\r\n" + inviteICS +
+	"--m\r\nContent-Type: application/pdf; name=\"notes.pdf\"\r\nContent-Disposition: attachment; filename=\"notes.pdf\"\r\n\r\n%PDF-1.4\r\n--m--\r\n"
+
+const inviteICS = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:inv-1\r\nDTSTAMP:20261201T000000Z\r\n" +
+	"DTSTART:20261211T150000Z\r\nDTEND:20261211T153000Z\r\nSUMMARY:Clinic review\r\nORGANIZER;CN=Martin:mailto:martin@example.com\r\n" +
+	"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:obecker@lumanet.info\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+
+func TestRenderMessageFindsInvitations(t *testing.T) {
+	b, err := RenderMessage([]byte(inviteMail))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Invites) != 1 || b.Invites[0].UID != "inv-1" || b.Invites[0].Method != "REQUEST" || b.Invites[0].Summary != "Clinic review" {
+		t.Fatalf("the same invitation, sent inline and as a file, is listed once: %+v", b.Invites)
+	}
+	if len(b.Attachments) != 2 || b.Attachments[0].Invite == nil || *b.Attachments[0].Invite != 0 || b.Attachments[0].Name != "invitation.ics" ||
+		b.Attachments[1].Name != "notes.pdf" || b.Attachments[1].Invite != nil {
+		t.Fatalf("one .ics chip for the event, one for the pdf: %+v", b.Attachments)
+	}
+	if !strings.Contains(b.Text, "You are invited") {
+		t.Errorf("text %q", b.Text)
+	}
+}
+
+func TestIcsFileWithoutMethodIsOfferedAsCalendarEvent(t *testing.T) {
+	raw := "From: a@b.org\r\nTo: c@d.org\r\nSubject: file\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: text/plain\r\n\r\nsee file\r\n" +
+		"--m\r\nContent-Type: text/calendar; name=\"clinic-6.ics\"\r\nContent-Disposition: attachment; filename=\"clinic-6.ics\"\r\n\r\n" +
+		strings.Replace(inviteICS, "METHOD:REQUEST\r\n", "", 1) + "--m--\r\n"
+	b, err := RenderMessage([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Invites) != 1 || b.Invites[0].Method != "" || len(b.Attachments) != 1 || b.Attachments[0].Invite == nil || *b.Attachments[0].Invite != 0 || b.Attachments[0].Name != "clinic-6.ics" {
+		t.Fatalf("%+v %+v", b.Invites, b.Attachments)
+	}
+}

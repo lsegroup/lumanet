@@ -23,6 +23,7 @@ type Outgoing struct {
 	Subject     string
 	Body        string
 	HTML        string
+	ICal        string // answer to an invitation: iCalendar with METHOD:REPLY
 	InReplyTo   string
 	References  []string
 	Attachments []send.Attachment
@@ -59,7 +60,7 @@ func (w *Workspace) SaveDraft(a config.Account, o Outgoing) (string, error) {
 	}
 	m := send.Message{
 		Draft: true, From: mail.Address{Name: a.DisplayName, Address: a.Email}, To: to, Cc: cc, Bcc: bcc,
-		Subject: o.Subject, Body: o.Body, HTML: o.HTML, Inline: o.Inline, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
+		Subject: o.Subject, Body: o.Body, HTML: o.HTML, ICal: o.ICal, Inline: o.Inline, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
 	}
 	raw, id, err := send.Build(m, time.Now())
 	if err != nil {
@@ -133,7 +134,7 @@ func (w *Workspace) SendMail(ctx context.Context, a config.Account, o Outgoing) 
 	}
 	m := send.Message{
 		From: mail.Address{Name: a.DisplayName, Address: a.Email}, To: to, Cc: cc, Bcc: bcc,
-		Subject: o.Subject, Body: o.Body, HTML: o.HTML, Inline: o.Inline, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
+		Subject: o.Subject, Body: o.Body, HTML: o.HTML, ICal: o.ICal, Inline: o.Inline, InReplyTo: o.InReplyTo, References: o.References, Attachments: o.Attachments,
 	}
 	raw, id, err := send.Build(m, time.Now())
 	if err != nil {

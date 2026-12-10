@@ -404,3 +404,16 @@ dialog.reader::backdrop { background: var(--lm-background); }
 #reader-pane .msg-head h2 { font-size: 20px; }
 body.reader-window #topbar, body.reader-window #views, body.reader-window #statusbar { display: none; }
 .reader-note { margin: 0; border-radius: 0; flex: none; }
+
+/* ---------- calendar invitation in a message ---------- */
+.invite-card { margin: 10px 0 2px; padding: 10px 14px; border: 1px solid var(--lm-border); border-left: 4px solid var(--lm-accent); border-radius: 6px; background: var(--lm-surface-alt); max-width: 860px; }
+.inv-title { font-size: 14px; margin-bottom: 6px; }
+.inv-kind { color: var(--lm-text-muted); }
+.inv-row { display: grid; grid-template-columns: 82px 1fr; gap: 8px; padding: 1px 0; font-size: 12.5px; }
+.inv-label { color: var(--lm-text-muted); text-align: right; }
+.inv-row span:last-child { overflow-wrap: anywhere; }
+.inv-state { margin-top: 6px; font-size: 12.5px; }
+.inv-state.ok { color: var(--lm-success, var(--lm-text)); }
+.inv-state.bad { color: var(--lm-danger); }
+.inv-hint { margin-top: 4px; font-size: 12px; color: var(--lm-text-muted); }
+.inv-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

@@ -69,3 +69,11 @@ func TestRenderMessageRecipientsAndRemoteDomains(t *testing.T) {
 		t.Errorf("remote domains %q", b.RemoteDomains)
 	}
 }
+
+func TestInviteEndpointRefusesInDemoMode(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	if code := h.postJSON("/api/messages/1/invite", `{"index":0,"response":"accepted","account":"store","calendar":"/c/"}`, nil); code != 400 {
+		t.Fatalf("demo mode must not save or send: %d", code)
+	}
+}

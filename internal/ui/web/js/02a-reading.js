@@ -56,7 +56,7 @@ async function showMessage(id, images) {
       imagesButton(msg),
       h('button', { id: 'btn-more', class: 'tool-btn', type: 'button', text: 'More ▾', title: 'All actions for this message', on: { click: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); popupMenu(messageMenuItems(), r.left, r.bottom + 2); } } }));
     const head = h('div', { class: 'msg-head', on: { contextmenu: (e) => { e.preventDefault(); popupMenu(messageMenuItems(), e.clientX, e.clientY); } } }, actions, h('h2', { text: msg.subject || '(no subject)' }), meta,
-      attachmentChips(id, msg.attachments));
+      attachmentChips(id, msg.attachments), inviteCards(msg));
     const body = h('div', { class: 'msg-body' });
     if (msg.frameUrl) {
       body.append(h('iframe', { sandbox: 'allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', title: 'Message content', src: msg.frameUrl }));

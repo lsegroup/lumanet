@@ -231,6 +231,7 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err.Error())
 		return
 	}
+	s.annotateInvites(body, m.Account)
 	resp := struct {
 		*Body
 		ID       int64  `json:"id"`

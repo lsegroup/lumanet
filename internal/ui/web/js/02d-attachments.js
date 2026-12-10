@@ -23,8 +23,12 @@ async function attachmentSaveAll(id, list) {
 
 function attachmentMenu(id, i, list, x, y) {
   const att = list[i];
+  const msg = state.mail.shown;
+  // A calendar file is handled by lumanet itself: it goes into one of its calendars, it is not handed to another program.
+  const isEvent = att.invite !== undefined && msg && msg.id === id;
   popupMenu([
-    { label: `Open ${att.name}`, run: () => attachmentOpen(id, i, att) },
+    isEvent ? { label: 'Add to calendar…', run: () => inviteRespond(msg, att.invite, 'add', { x, y }) }
+      : { label: `Open ${att.name}`, run: () => attachmentOpen(id, i, att) },
     { label: 'Save to Downloads', run: () => attachmentSave(id, i, att) },
     ...(list.length > 1 ? ['-', { label: `Save all ${list.length} attachments to Downloads`, run: () => attachmentSaveAll(id, list) }] : []),
   ], x, y);

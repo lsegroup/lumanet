@@ -292,6 +292,56 @@ await rev("document.querySelector('#btn-reader-close').click()");
 await sleep(1500);
 check('Close in the reader window closes that window; the main window stays', (await pageTargets()).length === pagesBefore && await ev("!document.querySelector('#dlg-compose').open && !!document.querySelector('#message-list')"));
 
+// ---- calendar invitations: the bar with Accept / Tentative / Decline, the calendar chooser, .ics handled inside ----
+await ev(`(() => {
+  window.__realGet = api.get; window.__realPost = api.post; window.__posts = [];
+  state.calendars = [{ account: 'store', href: '/c/work/', name: 'Work' }, { account: 'store', href: '/c/home/', name: 'Personal' }];
+  window.__inv = { method: 'REQUEST', uid: 'inv-1', summary: 'Clinic review', location: 'Room 4', description: 'Bring the numbers', start: '2026-12-11T15:00:00Z', end: '2026-12-11T15:30:00Z', allDay: false, recurrence: '',
+    organizer: { name: 'Martin Warner', email: 'martin@example.com' }, attendees: [{ name: 'Olaf', email: 'store@lumanet.info', status: 'NEEDS-ACTION' }, { name: 'Dana', email: 'dana@example.com', status: 'ACCEPTED' }],
+    sequence: 0, cancelled: false, me: { name: 'Olaf', email: 'store@lumanet.info', status: 'NEEDS-ACTION' } };
+  api.get = async function (path) { const r = await window.__realGet.call(api, path); if (path.startsWith('/api/messages/') && !path.slice(14).includes('/') && !path.includes('?')) { r.invites = [window.__inv]; r.attachments = [{ name: 'invitation.ics', type: 'text/calendar', size: 700, invite: 0 }, ...r.attachments]; } return r; };
+  api.post = async function (path, body) { if (path.endsWith('/invite')) { window.__posts.push(body); return { replied: body.response !== 'add', added: body.response !== 'declined' }; } return window.__realPost.call(api, path, body); };
+})()`);
+await ev('showMessage(state.mail.selected)');
+await sleep(900);
+const ic = await ev(`(() => { const c = document.querySelector('#message-pane .msg-head .invite-card'); return { inHeader: !!c, inBody: !!document.querySelector('#message-pane .msg-body .invite-card'), text: c ? c.textContent : '', buttons: c ? [...c.querySelectorAll('button')].map((b) => b.textContent) : [], chip: [...document.querySelectorAll('#message-pane .chip.attach')].map((b) => b.textContent) }; })()`);
+check('an invitation shows a bar in the message header (not in the message body)', ic.inHeader && !ic.inBody && /Invitation/.test(ic.text) && /Clinic review/.test(ic.text), JSON.stringify(ic));
+check('the bar shows when, where, who organizes it and who is invited', /Room 4/.test(ic.text) && /Martin Warner/.test(ic.text) && /Dana \(accepted\)/.test(ic.text) && /2026/.test(ic.text), JSON.stringify(ic.text.slice(0, 300)));
+check('and offers Accept, Tentative and Decline', ['✓ Accept', '? Tentative', '✗ Decline'].every((b) => ic.buttons.includes(b)), JSON.stringify(ic.buttons));
+await ev("document.querySelector('#btn-inv-accept-0').click()");
+await sleep(300);
+const cm2 = await menuItems();
+check('with several calendars, Accept asks which one in a pop-up that is really visible', cm2.some((t) => /Work/.test(t)) && cm2.some((t) => /Personal/.test(t)) && await vis('.menu.popup .menu-item'), JSON.stringify(cm2));
+await clickMenu('/Personal/');
+await sleep(1200);
+const sent = await ev('window.__posts.slice()');
+check('the answer goes out with the chosen calendar', sent.length === 1 && sent[0].response === 'accepted' && sent[0].calendar === '/c/home/' && sent[0].account === 'store' && sent[0].index === 0, JSON.stringify(sent));
+check('and the bar says what happened', /You accepted\. The organizer was told\./.test(await ev("document.querySelector('#message-pane .invite-card .inv-state')?.textContent || ''")));
+await ev("state.calendars = [{ account: 'store', href: '/c/work/', name: 'Work' }]; showMessage(state.mail.selected)");
+await sleep(900);
+await ev("document.querySelector('#btn-inv-decline-0').click()");
+await sleep(900);
+const sent2 = await ev('window.__posts.slice()');
+check('Decline needs no calendar and asks nothing', sent2.length === 2 && sent2[1].response === 'declined' && !sent2[1].calendar && !(await ev("!!document.querySelector('.menu.popup')")));
+await ev("document.querySelector('#btn-inv-tentative-0').click()");
+await sleep(900);
+check('with a single calendar Tentative goes straight into it', (await ev('window.__posts.slice()'))[2]?.calendar === '/c/work/' && (await ev('window.__posts.slice()'))[2]?.response === 'tentative');
+await ev("document.querySelector('#message-pane .chip.attach').click()");
+await sleep(250);
+const im2 = await menuItems();
+check('the .ics attachment offers Add to calendar and is never handed to another program', im2[0] === 'Add to calendar…' && !im2.some((t) => /^Open /.test(t)) && im2.some((t) => /^Save to Downloads/.test(t)), JSON.stringify(im2));
+await clickMenu('/^Add to calendar/');
+await sleep(900);
+check('Add to calendar sends the event to the chosen calendar without answering the organizer', (await ev('window.__posts.slice()'))[3]?.response === 'add' && (await ev('window.__posts.slice()'))[3]?.calendar === '/c/work/');
+await ev("window.__inv = { ...window.__inv, method: 'CANCEL', cancelled: true, existing: { account: 'store', calendar: 'Work', href: '/c/work/inv-1.ics' } }; showMessage(state.mail.selected)");
+await sleep(900);
+check('a cancelled event offers to remove it from my calendar', await ev("document.querySelector('#btn-inv-remove-0')?.textContent === 'Remove from my calendar' && /Cancelled event/.test(document.querySelector('.invite-card').textContent) && /In your calendar/.test(document.querySelector('.invite-card').textContent)"));
+await ev("window.__inv = { ...window.__inv, method: '', cancelled: false, organizer: { name: '', email: '' }, existing: null }; showMessage(state.mail.selected)");
+await sleep(900);
+check('a plain .ics file with no organizer offers only Add to calendar', JSON.stringify(await ev("[...document.querySelectorAll('.invite-card button')].map((b) => b.textContent)")) === '["Add to calendar…"]');
+await ev('api.get = window.__realGet; api.post = window.__realPost; showMessage(state.mail.selected)');
+await sleep(700);
+
 // ---- printing: a real PDF from the browser engine ----
 const pdfText = async (name) => {
   const r = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });

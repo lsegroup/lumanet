@@ -379,3 +379,21 @@ func TestBuildDraftWithoutRecipientsAndInlineImage(t *testing.T) {
 		t.Error("a draft without recipients has no To header")
 	}
 }
+
+func TestBuildCalendarReplyPart(t *testing.T) {
+	ics := "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nVERSION:2.0\r\nPRODID:x\r\nEND:VCALENDAR\r\n"
+	raw, _, err := Build(Message{From: mail.Address{Address: "ana@example.org"}, To: []*mail.Address{{Address: "bob@example.net"}},
+		Subject: "Accepted: Review", Body: "Ana accepted.", ICal: ics}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{"multipart/alternative", "text/plain", "text/calendar; method=REPLY", "METHOD:REPLY"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	if strings.Index(s, "text/plain") > strings.Index(s, "text/calendar") {
+		t.Error("the plain text part must come first")
+	}
+}

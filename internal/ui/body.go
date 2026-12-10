@@ -16,6 +16,8 @@ import (
 	"github.com/emersion/go-message"
 	_ "github.com/emersion/go-message/charset" // registers the legacy charsets (ISO-8859-x, Windows-125x, ...)
 	"github.com/emersion/go-message/mail"
+
+	"lse.group/lumanet/internal/calendar"
 )
 
 const (
@@ -29,26 +31,56 @@ type Attachment struct {
 	Type string `json:"type"`
 	Size int64  `json:"size"`
 	Data []byte `json:"-"`
+	// Invite is the index in Body.Invites when this file is a calendar event; lumanet handles those itself.
+	Invite *int `json:"invite,omitempty"`
+}
+
+// isCalendarPart reports whether a part is an iCalendar file.
+func isCalendarPart(ct, name string) bool {
+	return ct == "text/calendar" || ct == "application/ics" || strings.HasSuffix(strings.ToLower(name), ".ics")
+}
+
+// addAttachment lists a file of the message. A calendar file is also read as an invitation; the same event
+// arriving twice (inline and as a file, as several programs send it) is listed once.
+func (b *Body) addAttachment(name, ct string, content []byte) {
+	att := Attachment{Name: name, Type: ct, Size: int64(len(content)), Data: content}
+	if isCalendarPart(ct, name) {
+		if inv, err := calendar.ParseInvite(content); err == nil {
+			for _, have := range b.Invites {
+				if have.UID == inv.UID && have.Method == inv.Method && have.Sequence == inv.Sequence {
+					return
+				}
+			}
+			n := len(b.Invites)
+			b.Invites = append(b.Invites, inv)
+			att.Invite = &n
+			if att.Name == ct {
+				att.Name = "invitation.ics"
+			}
+		}
+	}
+	b.Attachments = append(b.Attachments, att)
 }
 
 // Body is a message prepared for display.
 type Body struct {
-	From          string       `json:"from"`
-	To            string       `json:"to"`
-	Cc            string       `json:"cc"`
-	Subject       string       `json:"subject"`
-	MessageID     string       `json:"messageId"`
-	References    string       `json:"references"`
-	ReplyTo       string       `json:"replyTo"`
-	Date          string       `json:"date"`
-	Text          string       `json:"text"`
-	HTML          string       `json:"html"`
-	Attachments   []Attachment `json:"attachments"`
-	RemoteContent bool         `json:"remoteContent"`
-	ToList        []string     `json:"toList"`
-	CcList        []string     `json:"ccList"`
-	FromDomain    string       `json:"fromDomain"`
-	RemoteDomains []string     `json:"remoteDomains"`
+	From          string            `json:"from"`
+	To            string            `json:"to"`
+	Cc            string            `json:"cc"`
+	Subject       string            `json:"subject"`
+	MessageID     string            `json:"messageId"`
+	References    string            `json:"references"`
+	ReplyTo       string            `json:"replyTo"`
+	Date          string            `json:"date"`
+	Text          string            `json:"text"`
+	HTML          string            `json:"html"`
+	Attachments   []Attachment      `json:"attachments"`
+	RemoteContent bool              `json:"remoteContent"`
+	Invites       []calendar.Invite `json:"invites"`
+	ToList        []string          `json:"toList"`
+	CcList        []string          `json:"ccList"`
+	FromDomain    string            `json:"fromDomain"`
+	RemoteDomains []string          `json:"remoteDomains"`
 }
 
 var tableRe = regexp.MustCompile(`(?i)<table[\s>]`)
@@ -127,6 +159,7 @@ func RenderMessage(raw []byte) (*Body, error) {
 		MessageID:   strings.TrimSpace(h.Get("Message-Id")),
 		References:  strings.TrimSpace(h.Get("References")),
 		Attachments: []Attachment{},
+		Invites:     []calendar.Invite{},
 	}
 	if subj, err := h.Subject(); err == nil {
 		b.Subject = subj
@@ -160,7 +193,7 @@ func RenderMessage(raw []byte) (*Body, error) {
 				b.HTML = string(content)
 			case strings.HasPrefix(ct, "image/") && addCID(cids, ph.Get("Content-Id"), ct, content):
 			default:
-				b.Attachments = append(b.Attachments, Attachment{Name: partName(ph.Get("Content-Disposition"), ct), Type: ct, Size: int64(len(content)), Data: content})
+				b.addAttachment(partName(ph.Get("Content-Disposition"), ct), ct, content)
 			}
 		case *mail.AttachmentHeader:
 			ct, _, _ := ph.ContentType()
@@ -172,7 +205,7 @@ func RenderMessage(raw []byte) (*Body, error) {
 			if name == "" {
 				name = partName("", ct)
 			}
-			b.Attachments = append(b.Attachments, Attachment{Name: name, Type: ct, Size: int64(len(content)), Data: content})
+			b.addAttachment(name, ct, content)
 		}
 	}
 

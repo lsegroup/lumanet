@@ -402,3 +402,5 @@ dialog.reader::backdrop { background: var(--lm-background); }
 #reader-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 #reader-pane .msg-head { padding: 12px 24px 10px; }
 #reader-pane .msg-head h2 { font-size: 20px; }
+body.reader-window #topbar, body.reader-window #views, body.reader-window #statusbar { display: none; }
+.reader-note { margin: 0; border-radius: 0; flex: none; }

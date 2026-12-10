@@ -89,7 +89,11 @@ const state = {
   job: null,
 };
 
+// A reader window shows one message; its address is /?reader=<message id>.
+const READER_ID = Number(new URLSearchParams(location.search).get('reader')) || 0;
+
 function setStatus(text, isError) {
+  if (READER_ID) { readerNote(text, isError); return; }
   const el = $('#status-left');
   el.textContent = text;
   el.style.color = isError ? 'var(--lm-danger)' : '';

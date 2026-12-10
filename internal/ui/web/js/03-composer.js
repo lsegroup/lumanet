@@ -93,6 +93,7 @@ function openCompose(pre) {
 }
 
 async function replyTo(mode) {
+  if (READER_ID) { askMainToReply(mode); return; }
   const c = state.mail.current;
   if (!c) return;
   try { openCompose(await api.get(`/api/messages/${c.id}/reply?mode=${mode}`)); } catch (e) { setStatus(e.message, true); }

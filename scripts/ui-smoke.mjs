@@ -229,6 +229,8 @@ await ev("document.querySelector('#redir-cancel').click()");
 await sleep(200);
 
 // ---- full-window reader: double click (or Enter) on a message ----
+// Here the system refuses a second window, so the reader falls back to the full-window dialog.
+await ev('window.__realOpen = window.open; window.open = () => null');
 await ev("document.querySelector('#message-list .row.selected').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))");
 await sleep(1100);
 const rd = await ev(`(() => { const d = document.querySelector('#dlg-reader'), r = d.getBoundingClientRect(); const pane = document.querySelector('#reader-pane'); return { open: d.open, full: Math.round(r.width) === innerWidth && Math.round(r.height) === innerHeight, h2: pane.querySelector('h2')?.textContent, close: pane.querySelector('#btn-reader-close')?.textContent, body: !!pane.querySelector('.msg-body iframe, .msg-body pre'), bodyH: Math.round(pane.querySelector('.msg-body')?.getBoundingClientRect().height || 0), mainEmpty: document.querySelector('#message-pane').children.length === 0, dupIds: document.querySelectorAll('#btn-star').length }; })()`);
@@ -258,6 +260,37 @@ check('Enter on a selected message opens the reader too', await ev("document.que
 await key('Escape', 'Escape', 27);
 await sleep(900);
 check('and Escape closes the reader', await ev("!document.querySelector('#dlg-reader').open && !!document.querySelector('#message-pane h2')"));
+
+// ---- the reader in a window of its own (second screen), talking to the main window ----
+await ev('window.open = window.__realOpen');
+const evg = (expr) => send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture: true }).then((r) => r.result.result.value);
+const pageTargets = async () => (await send('Target.getTargets')).result.targetInfos.filter((t) => t.type === 'page');
+const pagesBefore = (await pageTargets()).length;
+const openedId = await ev('state.mail.selected');
+await evg('openReader(state.mail.selected)');
+await sleep(2500);
+const pagesNow = await pageTargets();
+const readerTarget = pagesNow.find((t) => /[?&]reader=\d+/.test(t.url));
+check('opening a message creates a second window with its own address', pagesNow.length === pagesBefore + 1 && !!readerTarget && readerTarget.url.endsWith('reader=' + openedId), JSON.stringify(pagesNow.map((t) => t.url.slice(-30))));
+const readerSession = (await send('Target.attachToTarget', { targetId: readerTarget.targetId, flatten: true })).result.sessionId;
+const rev = async (expr) => (await sessionSend(readerSession, 'Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.result.value;
+await sleep(500);
+const rw = await rev(`({ mode: document.body.classList.contains('reader-window'), open: document.querySelector('#dlg-reader').open, h2: document.querySelector('#reader-pane h2')?.textContent, title: document.title, topbarHidden: getComputedStyle(document.querySelector('#topbar')).display === 'none', closeBtn: !!document.querySelector('#btn-reader-close'), bodyH: Math.round(document.querySelector('#reader-pane .msg-body')?.getBoundingClientRect().height || 0), w: innerWidth })`);
+check('that window shows only the message: full size, no menus or lists, the subject as its title', rw.mode && rw.open && !!rw.h2 && rw.title === rw.h2 && rw.topbarHidden && rw.closeBtn && rw.bodyH > 300, JSON.stringify(rw));
+await rev("[...document.querySelectorAll('#reader-pane .msg-actions .tool-btn')].find((b) => b.textContent === 'Reply').click()");
+await sleep(1800);
+check('Reply in the reader window opens the composer in the MAIN window', await ev("document.querySelector('#dlg-compose').open && document.querySelector('#comp-subject').value.startsWith('Re:')") && /main window/.test(await rev("document.querySelector('.reader-note')?.textContent || ''")));
+await key('Escape', 'Escape', 27);
+await sleep(500);
+const wasStarred = await ev("state.mail.items.find((x) => x.id === state.mail.selected).flagged");
+await rev("document.querySelector('#btn-star').click()");
+await sleep(1500);
+check('a star set in the reader window shows up in the main list', (await ev("state.mail.items.find((x) => x.id === state.mail.selected).flagged")) === !wasStarred);
+await rev("document.querySelector('#btn-star').click()");
+await sleep(1200);
+await rev("document.querySelector('#btn-reader-close').click()");
+await sleep(1500);
+check('Close in the reader window closes that window; the main window stays', (await pageTargets()).length === pagesBefore && await ev("!document.querySelector('#dlg-compose').open && !!document.querySelector('#message-list')"));
 
 // ---- printing: a real PDF from the browser engine ----
 const pdfText = async (name) => {

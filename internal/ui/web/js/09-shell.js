@@ -4,6 +4,7 @@
 /* ---------- automatic mail check ---------- */
 let lastSyncAt = Date.now();
 setInterval(async () => {
+  if (READER_ID) return;
   const minutes = Number(store.get('autoSyncMin', '15'));
   if (!minutes || state.demo || state.syncing || !state.accounts.some((a) => !a.blocked)) return;
   if (Date.now() - lastSyncAt < minutes * 60000) return;

@@ -21,7 +21,7 @@ function saveTrusted(list) {
   const value = [...new Set(list)].join('\n');
   clearTimeout(store.timers.trustedSources);
   store.prefs.trustedSources = value;
-  const run = trustSave.then(() => api.post('/api/prefs', { key: 'trustedSources', value }));
+  const run = trustSave.then(() => api.post('/api/prefs', { key: 'trustedSources', value })).then((r) => { announce({ type: 'prefs' }); return r; });
   trustSave = run.catch(() => {});
   return run;
 }

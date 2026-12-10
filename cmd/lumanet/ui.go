@@ -193,6 +193,7 @@ func runNative(srv *ui.Server, ln net.Listener, lock net.Listener, link string) 
 			}
 		}()
 	}
+	srv.Focus = nativewin.Present
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	go func() { <-srv.Done(); nativewin.Quit() }()

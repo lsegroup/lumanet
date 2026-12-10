@@ -49,6 +49,9 @@ type Server struct {
 	quit chan struct{}
 	once sync.Once
 
+	// Focus brings the main window to the front (set by the command when it has a native window).
+	Focus func()
+
 	// downloadDir and openFile are replaced by tests.
 	downloadDir func() string
 	openFile    func(path string) error
@@ -174,6 +177,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/messages/{id}/attachments/{n}", s.handleAttachment)
 	mux.HandleFunc("POST /api/messages/{id}/attachments/{n}/save", s.handleAttachmentSave)
 	mux.HandleFunc("POST /api/messages/{id}/attachments/{n}/open", s.handleAttachmentOpen)
+	mux.HandleFunc("POST /api/window/focus", s.handleFocus)
 	mux.HandleFunc("POST /api/send", s.handleSend)
 	mux.HandleFunc("POST /api/draft", s.handleDraft)
 	mux.HandleFunc("POST /api/messages/{id}/redirect", s.handleRedirect)
@@ -278,4 +282,12 @@ func (s *Server) QuitWhenWindowsGone(timeout time.Duration) {
 			}
 		}
 	}()
+}
+
+// handleFocus raises the main window: a reader window asks for it when it hands a reply over.
+func (s *Server) handleFocus(w http.ResponseWriter, r *http.Request) {
+	if s.Focus != nil {
+		s.Focus()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

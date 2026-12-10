@@ -42,18 +42,47 @@ static gboolean on_policy(WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolic
 	WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
 	WebKitURIRequest *req = webkit_navigation_action_get_request(a);
 	const char *uri = webkit_uri_request_get_uri(req);
-	if (is_internal(uri) && t == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) return FALSE;
-	if (!is_internal(uri)) goOpenExternal((char *)uri);
+	if (is_internal(uri)) return FALSE;
+	goOpenExternal((char *)uri);
 	webkit_policy_decision_ignore(d);
 	return TRUE;
 }
 
-// A link that wants a new window (target=_blank, window.open): hand it to the system.
+static GList *g_icon_list = NULL;
+static void setup_view(WebKitWebView *v);
+
+static void on_ready_to_show(WebKitWebView *v, gpointer u) {
+	gtk_widget_show_all(gtk_widget_get_toplevel(GTK_WIDGET(v)));
+}
+
+// window.close() from the page.
+static void on_close_view(WebKitWebView *v, gpointer u) {
+	gtk_widget_destroy(gtk_widget_get_toplevel(GTK_WIDGET(v)));
+}
+
+// The window title follows the page title (the subject of the message in a reader window).
+static void on_title(GObject *o, GParamSpec *p, gpointer u) {
+	WebKitWebView *v = WEBKIT_WEB_VIEW(o);
+	const char *t = webkit_web_view_get_title(v);
+	GtkWidget *win = gtk_widget_get_toplevel(GTK_WIDGET(v));
+	if (t && *t && GTK_IS_WINDOW(win)) gtk_window_set_title(GTK_WINDOW(win), t);
+}
+
+// A page of ours that asks for a new window (window.open: the message reader) gets a window of its own, that can be
+// moved to another screen. A link to anywhere else goes to the system's browser.
 static GtkWidget *on_create(WebKitWebView *v, WebKitNavigationAction *a, gpointer u) {
 	WebKitURIRequest *req = webkit_navigation_action_get_request(a);
 	const char *uri = webkit_uri_request_get_uri(req);
-	if (uri && !is_internal(uri)) goOpenExternal((char *)uri);
-	return NULL;
+	if (uri && !is_internal(uri)) { goOpenExternal((char *)uri); return NULL; }
+	GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_default_size(GTK_WINDOW(win), 1100, 860);
+	gtk_window_set_wmclass(GTK_WINDOW(win), "lumanet", "lumanet");
+	if (g_icon_list) gtk_window_set_icon_list(GTK_WINDOW(win), g_icon_list);
+	WebKitWebView *nv = WEBKIT_WEB_VIEW(webkit_web_view_new_with_related_view(v));
+	setup_view(nv);
+	gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(nv));
+	g_signal_connect(nv, "ready-to-show", G_CALLBACK(on_ready_to_show), NULL);
+	return GTK_WIDGET(nv);
 }
 
 static gboolean allowed_action(WebKitContextMenuAction a) {
@@ -165,8 +194,21 @@ static void set_icons(const unsigned char **data, const size_t *lens, int n) {
 	}
 	if (list) {
 		gtk_window_set_icon_list(GTK_WINDOW(g_win), list);
-		g_list_free_full(list, g_object_unref);
+		g_icon_list = list; // kept: every further window gets the same icons
 	}
+}
+
+static void setup_view(WebKitWebView *v) {
+	WebKitSettings *s = webkit_web_view_get_settings(v);
+	webkit_settings_set_enable_developer_extras(s, FALSE);
+	webkit_settings_set_javascript_can_open_windows_automatically(s, TRUE);
+	webkit_settings_set_enable_back_forward_navigation_gestures(s, FALSE);
+	webkit_settings_set_enable_write_console_messages_to_stdout(s, FALSE);
+	g_signal_connect(v, "decide-policy", G_CALLBACK(on_policy), NULL);
+	g_signal_connect(v, "create", G_CALLBACK(on_create), NULL);
+	g_signal_connect(v, "context-menu", G_CALLBACK(on_context_menu), NULL);
+	g_signal_connect(v, "close", G_CALLBACK(on_close_view), NULL);
+	g_signal_connect(v, "notify::title", G_CALLBACK(on_title), NULL);
 }
 
 static int start(const char *url, const char *base, const char *title, int w, int h, const unsigned char **icons, const size_t *iconlens, int nicons) {
@@ -187,14 +229,7 @@ static int start(const char *url, const char *base, const char *title, int w, in
 	g_signal_connect(ctx, "download-started", G_CALLBACK(on_download_started), NULL);
 
 	g_view = WEBKIT_WEB_VIEW(webkit_web_view_new());
-	WebKitSettings *s = webkit_web_view_get_settings(g_view);
-	webkit_settings_set_enable_developer_extras(s, FALSE);
-	webkit_settings_set_javascript_can_open_windows_automatically(s, TRUE);
-	webkit_settings_set_enable_back_forward_navigation_gestures(s, FALSE);
-	webkit_settings_set_enable_write_console_messages_to_stdout(s, FALSE);
-	g_signal_connect(g_view, "decide-policy", G_CALLBACK(on_policy), NULL);
-	g_signal_connect(g_view, "create", G_CALLBACK(on_create), NULL);
-	g_signal_connect(g_view, "context-menu", G_CALLBACK(on_context_menu), NULL);
+	setup_view(g_view);
 	g_signal_connect(g_win, "destroy", G_CALLBACK(on_destroy), NULL);
 
 	gtk_container_add(GTK_CONTAINER(g_win), GTK_WIDGET(g_view));

@@ -3,6 +3,7 @@
 
 /* ---------- init ---------- */
 async function init() {
+  if (READER_ID) { await initReaderWindow(); return; }
   buildMenubar($('#menubar'), menusLeft, false);
   buildMenubar($('#menubar-right'), [menuHelp], true);
   $$('.space-btn').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));

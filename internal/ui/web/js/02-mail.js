@@ -462,6 +462,7 @@ async function setFlags(id, patch) {
   try {
     const r = await api.post(`/api/messages/${id}/flags`, patch);
     const it = state.mail.items.find((x) => x.id === id);
+    announce({ type: 'flags', id, unread: r.unread, flagged: r.flagged });
     if (it) { it.unread = r.unread; it.flagged = r.flagged; }
     if (state.mail.current && state.mail.current.id === id) {
       state.mail.current.unread = r.unread; state.mail.current.flagged = r.flagged;
@@ -503,6 +504,7 @@ async function actOn(action, confirmPurge) {
   try {
     const r = await api.post('/api/messages/bulk', { ids, action, confirmPurge: !!confirmPurge });
     const ok = ids.filter((id) => !r.failed.some((f) => f.id === id));
+    announce({ type: 'changed', action, ids: ok });
     if (moves) { if (readerOpen()) closeReader(); removeFromList(ok); }
     else {
       for (const it of state.mail.items) {

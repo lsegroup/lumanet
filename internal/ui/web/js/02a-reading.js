@@ -35,6 +35,10 @@ async function showMessage(id, images) {
       h('dt', { text: 'Date' }), h('dd', { text: msg.date ? new Date(msg.date).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) : '' }),
       h('dt', { text: 'In' }), h('dd', { text: `${msg.account} · ${msg.folder}` }));
     state.mail.shown = msg;
+    if (READER_ID) {
+      document.title = msg.subject || '(no subject)';
+      Object.assign(state.mail.items[0], { account: msg.account, folder: msg.folder });
+    }
     const item = state.mail.items.find((x) => x.id === id);
     state.mail.current = { id, account: msg.account, unread: item ? item.unread : false, flagged: item ? item.flagged : false };
     const actions = h('div', { class: 'msg-actions' },

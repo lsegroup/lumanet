@@ -69,7 +69,10 @@
         </div>
         <h2 id="cal-title"></h2>
         <span class="spacer"></span>
+        <select id="cal-hours" class="tool-select" aria-label="Hours shown" title="Which hours of the day to show" hidden></select>
         <div class="seg">
+          <button id="cal-mode-day" class="tool-btn" data-mode="day">Day</button>
+          <button id="cal-mode-week" class="tool-btn" data-mode="week">Week</button>
           <button id="cal-mode-month" class="tool-btn" data-mode="month">Month</button>
           <button id="cal-mode-agenda" class="tool-btn" data-mode="agenda">Agenda</button>
         </div>
@@ -172,6 +175,7 @@
       <div class="settings">
         <nav class="set-nav" aria-label="Settings sections">
           <button type="button" data-tab="accounts">Accounts</button>
+          <button type="button" data-tab="profile">Profile</button>
           <button type="button" data-tab="signatures">Signatures</button>
           <button type="button" data-tab="appearance">Appearance</button>
           <button type="button" data-tab="mail">Mail</button>
@@ -180,6 +184,7 @@
         </nav>
         <div class="set-panels">
           <section id="tab-accounts" data-panel="accounts"></section>
+          <section id="tab-profile" data-panel="profile" hidden></section>
           <section id="tab-signatures" data-panel="signatures" hidden></section>
           <section id="tab-appearance" data-panel="appearance" hidden></section>
           <section id="tab-mail" data-panel="mail" hidden></section>
@@ -389,9 +394,12 @@
   <script src="/js/03-editor-toolbar.js"></script>
   <script src="/js/04-search.js"></script>
   <script src="/js/05-calendar.js"></script>
+  <script src="/js/05a-calendar-time.js"></script>
+  <script src="/js/05b-calendar-grid.js"></script>
   <script src="/js/06-contacts.js"></script>
   <script src="/js/07-jobs-dialogs.js"></script>
   <script src="/js/08-settings-accounts.js"></script>
+  <script src="/js/08b-profile.js"></script>
   <script src="/js/09-shell.js"></script>
   <script src="/js/10-import-print.js"></script>
   <script src="/js/11-events.js"></script>

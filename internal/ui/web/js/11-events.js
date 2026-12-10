@@ -8,7 +8,8 @@ const hm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 
 function writableCalendars() { return state.calendars.filter((c) => !(state.accounts.find((a) => a.name === c.account) || {}).blocked); }
 
-function openEvent(ev, day) {
+// day: the day (a wall-clock date); minutes: where in that day a new event starts (from a click in the hour grid).
+function openEvent(ev, day, minutes) {
   if (state.demo) { setStatus('Demo data: events cannot be changed.', true); return; }
   const cals = writableCalendars();
   if (!cals.length) { setStatus('There is no calendar to save to yet. Add an account with a calendar server under Settings.', true); return; }
@@ -22,8 +23,9 @@ function openEvent(ev, day) {
     $('#ev-title').value = ev.summary; $('#ev-loc').value = ev.location || '';
   } else {
     $('#ev-cal').disabled = false;
-    const base = day || startOfDay(new Date()), now = new Date();
-    s = new Date(base.getFullYear(), base.getMonth(), base.getDate(), day ? 9 : Math.min(23, now.getHours() + 1), 0);
+    const base = day || startOfDay(calNow()), now = calNow();
+    s = minutes !== undefined ? new Date(base.getFullYear(), base.getMonth(), base.getDate(), Math.floor(minutes / 60), minutes % 60)
+      : new Date(base.getFullYear(), base.getMonth(), base.getDate(), day ? 9 : Math.min(23, now.getHours() + 1), 0);
     e = new Date(s.getTime() + 3600000);
     $('#ev-title').value = ''; $('#ev-loc').value = '';
   }
@@ -54,14 +56,14 @@ async function saveEvent() {
     const last = new Date($('#ev-ed').value + 'T00:00');
     body.start = $('#ev-sd').value; body.end = ymd(addDays(last, 1));
   } else {
-    const s = new Date(`${$('#ev-sd').value}T${$('#ev-st').value}`), e = new Date(`${$('#ev-ed').value}T${$('#ev-et').value}`);
+    const s = calUnwall(new Date(`${$('#ev-sd').value}T${$('#ev-st').value}`)), e = calUnwall(new Date(`${$('#ev-ed').value}T${$('#ev-et').value}`));
     if (isNaN(s) || isNaN(e)) { evError('Choose the date and time.'); return; }
     if (e <= s) { evError('The event must end after it starts.'); return; }
     body.start = s.toISOString(); body.end = e.toISOString();
   }
   if (evx.current) {
     body.href = evx.current.href;
-    body.occurrenceStart = allDay ? ymd(evx.current.s) : evx.current.s.toISOString();
+    body.occurrenceStart = allDay ? ymd(evx.current.s) : calUnwall(evx.current.s).toISOString();
   } else body.calendar = href;
   setEvBusy(true);
   $('#ev-result').replaceChildren(h('div', { class: 'muted', text: '… Saving to the server' }));

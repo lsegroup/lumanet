@@ -21,7 +21,8 @@ async function init() {
     const v = store.get(key, '');
     if (v) panes.style.setProperty(prop, v + 'px');
   }
-  state.cal.mode = store.get('calMode', 'month');
+  state.cal.mode = ['day', 'week', 'month', 'agenda'].includes(store.get('calMode', 'month')) ? store.get('calMode', 'month') : 'month';
+  state.cal.cursor = startOfDay(calNow());
   loadColumnPrefs();
   renderHeader();
   setView(store.get('view', 'mail'));

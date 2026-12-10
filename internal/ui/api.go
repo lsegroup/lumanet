@@ -679,6 +679,7 @@ func firstAddresses(to string, n int) string {
 var prefKeys = map[string]bool{
 	"layout": true, "folderW": true, "listW": true, "listH": true, "view": true, "calMode": true,
 	"autoSyncMin": true, "markRead": true, "columns": true, "sort": true, trustPref: true,
+	"timezone": true, "officeStart": true, "officeEnd": true, "officeDays": true, "calHours": true,
 }
 
 // prefMu keeps two quick preference saves from reading and writing the config at once.

@@ -12,7 +12,7 @@ function renderSettings(tab) {
   state.settingsTab = tab;
   $$('.set-nav button').forEach((b) => b.setAttribute('aria-current', String(b.dataset.tab === tab)));
   $$('.set-panels [data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== tab; });
-  ({ accounts: renderAccountsTab, signatures: renderSignaturesTab, appearance: renderAppearanceTab, mail: renderMailTab, trusted: renderTrustedTab, about: renderAboutTab })[tab]();
+  ({ accounts: renderAccountsTab, signatures: renderSignaturesTab, appearance: renderAppearanceTab, mail: renderMailTab, trusted: renderTrustedTab, profile: renderProfileTab, about: renderAboutTab })[tab]();
 }
 $$('.set-nav button').forEach((b) => b.addEventListener('click', () => renderSettings(b.dataset.tab)));
 

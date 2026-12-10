@@ -276,8 +276,9 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 		when = t.Local().Format("Mon, 2 Jan 2006 15:04")
 	}
 
-	out := map[string]any{"account": m.Account, "to": "", "cc": "", "inReplyTo": "", "references": []string{}}
+	out := map[string]any{"account": m.Account, "to": "", "cc": "", "inReplyTo": "", "references": []string{}, "mode": mode, "quoteText": text, "quoteHtml": b.HTML}
 	if mode == "forward" {
+		out["attribution"] = "---------- Forwarded message ----------\nFrom: " + b.From + "\nDate: " + when + "\nSubject: " + b.Subject + "\nTo: " + b.To
 		out["subject"] = prefixed("Fwd:", b.Subject)
 		out["body"] = "\n\n---------- Forwarded message ----------\nFrom: " + b.From + "\nDate: " + when +
 			"\nSubject: " + b.Subject + "\nTo: " + b.To + "\n\n" + text
@@ -317,6 +318,7 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 	out["to"], out["cc"] = addrString(to), addrString(cc)
 	out["subject"] = prefixed("Re:", b.Subject)
 	out["inReplyTo"], out["references"] = b.MessageID, refs
+	out["attribution"] = "On " + when + ", " + b.From + " wrote:"
 	out["body"] = "\n\nOn " + when + ", " + b.From + " wrote:\n" + quoteText(text) + "\n"
 	writeJSON(w, 200, out)
 }

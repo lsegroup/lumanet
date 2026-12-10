@@ -55,12 +55,27 @@ function sigsOf(accountName) { return (state.accounts.find((a) => a.name === acc
 const SIG_VARS = { LSE_Group_Corporation: '/brand/lse-logo-256.png' };
 const fillSigVars = (t) => t.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (m, k) => SIG_VARS[k] || m);
 
-// Put the chosen signature at the end of the message, replacing the one this code added before.
+// Where a new signature goes: in place of the one already there, else right after the block the cursor is in,
+// else at the end.
+function placeSignature(el) {
+  const body = $('#comp-body');
+  const old = body.querySelector('[data-sig]');
+  if (old) { old.replaceWith(el); return; }
+  let at = null;
+  if (savedRange && body.contains(savedRange.endContainer)) {
+    at = savedRange.endContainer;
+    if (at === body) at = body.childNodes[Math.max(0, savedRange.endOffset - 1)] || null;
+    while (at && at.parentNode !== body) at = at.parentNode;
+  }
+  if (at) at.after(el); else body.append(el);
+}
+
+// Put the chosen signature where the cursor is, replacing the one this code added before.
 // An HTML signature is shown as written and cannot be edited here; change it under Settings.
 function applySignature(name) {
   const body = $('#comp-body');
   const old = body.querySelector('[data-sig]');
-  if (old) old.remove();
+  if (old && !name) old.remove();
   const sig = sigsOf($('#comp-from').value).find((s) => s.name === name);
   comp.sigSnap = '';
   comp.sigName = sig ? sig.name : '';
@@ -72,8 +87,9 @@ function applySignature(name) {
   } else {
     el = h('div', { 'data-sig': '1', text: `-- \n${sig.text}` });
   }
-  body.append(el);
+  placeSignature(el);
   if (body.firstChild === el) body.insertBefore(h('div', {}, h('br')), el);
+  if (!el.nextSibling) body.append(h('div', {}, h('br')));
   comp.sigSnap = el.innerHTML;
   refreshSigButton();
 }

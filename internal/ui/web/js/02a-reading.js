@@ -50,7 +50,7 @@ async function showMessage(id, images) {
       imagesButton(msg),
       h('button', { id: 'btn-more', class: 'tool-btn', type: 'button', text: 'More ▾', title: 'All actions for this message', on: { click: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); popupMenu(messageMenuItems(), r.left, r.bottom + 2); } } }));
     const head = h('div', { class: 'msg-head', on: { contextmenu: (e) => { e.preventDefault(); popupMenu(messageMenuItems(), e.clientX, e.clientY); } } }, actions, h('h2', { text: msg.subject || '(no subject)' }), meta,
-      msg.attachments.length ? h('div', { class: 'chips' }, msg.attachments.map((a, i) => h('a', { class: 'chip', href: `/api/messages/${id}/attachments/${i}`, download: a.name, title: `Save ${a.name}`, text: `📎 ${a.name} (${fmtSize(a.size)})` }))) : null);
+      attachmentChips(id, msg.attachments));
     const body = h('div', { class: 'msg-body' });
     if (msg.frameUrl) {
       body.append(h('iframe', { sandbox: 'allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', title: 'Message content', src: msg.frameUrl }));

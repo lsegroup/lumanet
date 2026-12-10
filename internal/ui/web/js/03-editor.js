@@ -154,7 +154,9 @@ function focusEditorStart() {
   const ed = $('#comp-body');
   ed.focus();
   const r = document.createRange();
-  r.setStart(ed, 0);
+  let n = ed;
+  while (n.firstChild && n.firstChild.nodeType === Node.ELEMENT_NODE && n.firstChild.tagName !== 'BR') n = n.firstChild;
+  r.setStart(n, 0);
   r.collapse(true);
   const sel = getSelection();
   sel.removeAllRanges();

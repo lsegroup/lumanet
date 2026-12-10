@@ -276,6 +276,19 @@ await ev("(() => { const s = document.querySelector('#mail-search'); s.value = '
 await sleep(800);
 const noClip = await ev("[...document.querySelectorAll('#message-list .row')].filter((r) => r.querySelector('.c-attach').textContent === '📎').length");
 check('only that one message shows a paperclip', noClip === 1, String(noClip));
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'agenda'; s.dispatchEvent(new Event('input')); })()");
+await sleep(800);
+await ev("document.querySelector('#message-list .row').click()");
+await sleep(900);
+check('an attachment is a button, not a plain download link', await ev("!!document.querySelector('#message-pane .msg-head button.chip.attach') && !document.querySelector('#message-pane .msg-head a.chip')"));
+await ev("document.querySelector('#message-pane .msg-head button.chip.attach').click()");
+await sleep(300);
+const am = await menuItems();
+check('clicking an attachment offers Open and Save to Downloads, really visible', am.some((t) => /^Open .+\.pdf/.test(t)) && am.some((t) => /^Save to Downloads/.test(t)) && await vis('.menu.popup .menu-item'), JSON.stringify(am));
+await key('Escape', 'Escape', 27);
+await sleep(200);
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = ''; s.dispatchEvent(new Event('input')); })()");
+await sleep(800);
 
 await ev("document.querySelector('#list-head [data-col=subject]').click()");
 await sleep(700);
@@ -442,6 +455,35 @@ await sleep(900);
 await ev("document.querySelector('#message-list .row').click()");
 await sleep(700);
 
+// reply to an HTML message: the original is quoted as HTML, the signature goes where the cursor is
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'Weekly'; s.dispatchEvent(new Event('input')); })()");
+await sleep(900);
+await ev("document.querySelector('#message-list .row').click()");
+await sleep(900);
+await ev("[...document.querySelectorAll('.msg-actions .tool-btn')].find((b) => b.textContent === 'Reply').click()");
+await sleep(900);
+const hq = await ev(`(() => { const b = document.querySelector('#comp-body'); const q = b.querySelector('blockquote[data-quote]'); return { hasQuote: !!q, heading: !!(q && q.querySelector('h2')), literal: !!(q && q.textContent.includes('> ')), mono: getComputedStyle(b).fontFamily.toLowerCase().includes('mono'), firstEmpty: b.firstElementChild?.textContent === '', html: editorHtml(b).slice(0, 300), text: editorText(b).slice(0, 120), caretLine: getSelection().anchorNode === b.firstElementChild || b.firstElementChild.contains(getSelection().anchorNode) }; })()`);
+check('a reply to an HTML mail quotes it as formatted HTML (heading kept), not as "> " text', hq.hasQuote && hq.heading && !hq.literal, JSON.stringify(hq));
+check('the quote is not shown in a monospace font', !hq.mono, JSON.stringify(hq));
+check('the cursor waits in an empty first line above the quote', hq.firstEmpty && hq.caretLine, JSON.stringify(hq));
+check('what is sent: an HTML blockquote, and a plain text part with > quoting', /<blockquote/.test(hq.html) && /wrote:/.test(await ev("editorText(document.querySelector('#comp-body'))")) && (await ev("editorText(document.querySelector('#comp-body'))")).includes('> '), JSON.stringify(hq));
+await ev(`state.accounts.forEach((a) => { a.signatures = [{ name: 'Plain', text: 'Ana\\nCTO' }]; })`);
+await ev("document.querySelector('#comp-sigbtn').click()");
+await sleep(250);
+await ev("[...document.querySelectorAll('.menu.popup .menu-item')].find((i) => i.textContent.includes('Plain')).click()");
+await sleep(250);
+const sp = await ev(`(() => { const b = document.querySelector('#comp-body'), sig = b.querySelector('[data-sig]'); const kids = [...b.children]; return { at: kids.indexOf(sig), quoteAt: kids.findIndex((k) => k.matches('blockquote')), last: kids[kids.length - 1] === sig }; })()`);
+check('the signature lands under the cursor line, above the quoted mail, not at the bottom', sp.at === 1 && sp.quoteAt > sp.at && !sp.last, JSON.stringify(sp));
+await ev("(() => { const s = document.querySelector('#comp-sig'); s.value = ''; })()");
+await ev("document.querySelector('#comp-more').click(); document.querySelector('#comp-more').click()");
+await key('Escape', 'Escape', 27);
+await sleep(300);
+await ev("document.querySelector('#dlg-confirm button[value=ok]')?.click()");
+await sleep(300);
+await ev("(() => { const s = document.querySelector('#mail-search'); s.value = 'subject:Q4'; s.dispatchEvent(new Event('input')); })()");
+await sleep(900);
+await ev("document.querySelector('#message-list .row').click()");
+await sleep(700);
 await ev("[...document.querySelectorAll('.msg-actions .tool-btn')].find((b) => b.textContent === 'Reply').click()");
 await sleep(800);
 const rep = await ev(`({ open: document.querySelector('#dlg-compose').open, to: document.querySelector('#comp-to').value, subject: document.querySelector('#comp-subject').value,

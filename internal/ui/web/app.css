@@ -230,9 +230,6 @@ dialog h2 { margin: 0 0 10px; font-size: 18px; }
 .msg-actions .tool-btn.on { color: var(--lm-starred); border-color: var(--lm-starred); }
 .compose .form-grid.compact { grid-template-columns: 80px 1fr; margin-top: 8px; }
 .form-grid select { width: 100%; padding: 6px 9px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); }
-#comp-body { width: 100%; margin-top: 8px; padding: 10px 12px; resize: vertical; min-height: 220px; border: 1px solid var(--lm-border); border-radius: 6px;
-  background: var(--lm-background); color: var(--lm-text); font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-#comp-body:focus { border-color: var(--lm-accent); outline: 0; }
 #comp-result { min-height: 22px; margin-top: 6px; }
 #comp-result .ok { color: var(--lm-success); }
 #comp-result .bad { color: var(--lm-danger); }
@@ -361,7 +358,7 @@ dialog.compose #comp-more { white-space: nowrap; }
 .color-hex { width: 90px; padding: 3px 6px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); color: inherit; }
 .color-hex.bad { border-color: var(--lm-danger); }
 #fmt-fields input.chk { width: auto; justify-self: start; }
-dialog.compose #comp-body { flex: 1; min-height: 0; margin: 0; padding: 10px 18px; max-width: none; overflow: auto; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; border: 0; border-radius: 0; background: var(--lm-background); }
+dialog.compose #comp-body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; flex: 1; min-height: 0; margin: 0; padding: 10px 18px; max-width: none; overflow: auto; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; border: 0; border-radius: 0; background: var(--lm-background); }
 dialog.compose #comp-body:focus { outline: 0; box-shadow: inset 3px 0 0 var(--lm-accent); }
 dialog.compose #comp-body blockquote { margin: 4px 0 4px 6px; padding-left: 12px; border-left: 3px solid var(--lm-border); color: var(--lm-text-muted); }
 dialog.compose #comp-body ul, dialog.compose #comp-body ol { margin: 4px 0; padding-left: 26px; }
@@ -390,3 +387,10 @@ dialog.compose #comp-result { padding: 4px 18px 8px; min-height: 1.4em; }
 .sig-card .sig-name { flex: 1; min-width: 0; }
 .sig-card textarea { width: 100%; box-sizing: border-box; min-height: 340px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 dialog.compose #comp-body img { max-width: 100%; height: auto; }
+
+/* ---------- attachments, quoted original in a reply ---------- */
+button.chip.attach { color: var(--lm-link); cursor: pointer; font: inherit; font-size: 12px; }
+button.chip.attach:hover { background: var(--lm-surface-alt); }
+dialog.compose #comp-body [data-quote] { white-space: normal; }
+dialog.compose #comp-body blockquote[data-quote] { margin: 6px 0 6px 4px; padding: 2px 0 2px 12px; border-left: 3px solid var(--lm-border); color: var(--lm-text-muted); }
+dialog.compose #comp-body [data-quote] img { max-width: 100%; height: auto; }

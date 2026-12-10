@@ -77,7 +77,8 @@ function openCompose(pre) {
   if (!from.options.length) { setStatus('Add a working account first (Tools → Accounts).', true); return; }
   from.value = pre.account || state.sel.account || from.options[0].value;
   if (!from.value) from.value = from.options[0].value;
-  compSet('to', pre.to); compSet('cc', pre.cc); compSet('bcc', ''); compSet('subject', pre.subject); setEditorText(pre.body);
+  compSet('to', pre.to); compSet('cc', pre.cc); compSet('bcc', ''); compSet('subject', pre.subject);
+  if (pre.attribution && (pre.quoteHtml || pre.quoteText)) setEditorNodes(buildQuoteNodes(pre)); else setEditorText(pre.body);
   compShowCc(!!pre.cc);
   comp.sigSnap = ''; comp.sigName = '';
   fillSignatureChoices();

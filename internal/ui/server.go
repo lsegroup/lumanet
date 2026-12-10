@@ -49,6 +49,10 @@ type Server struct {
 	quit chan struct{}
 	once sync.Once
 
+	// downloadDir and openFile are replaced by tests.
+	downloadDir func() string
+	openFile    func(path string) error
+
 	// discover finds servers from an email address; tests replace it.
 	discover func(ctx context.Context, email string) (discover.Result, error)
 
@@ -168,6 +172,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/calendar", s.handleCalendar)
 	mux.HandleFunc("GET /api/messages/{id}/reply", s.handleReply)
 	mux.HandleFunc("GET /api/messages/{id}/attachments/{n}", s.handleAttachment)
+	mux.HandleFunc("POST /api/messages/{id}/attachments/{n}/save", s.handleAttachmentSave)
+	mux.HandleFunc("POST /api/messages/{id}/attachments/{n}/open", s.handleAttachmentOpen)
 	mux.HandleFunc("POST /api/send", s.handleSend)
 	mux.HandleFunc("POST /api/draft", s.handleDraft)
 	mux.HandleFunc("POST /api/messages/{id}/redirect", s.handleRedirect)

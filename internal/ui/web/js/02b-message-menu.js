@@ -30,6 +30,10 @@ function messageMenuItems() {
     { label: allFlagged ? 'Remove star' : 'Star', run: () => actOn(allFlagged ? 'unstar' : 'star') },
     { label: spamLabel(), run: () => actOn('junk') },
     { label: 'Archive', run: () => actOn('archive') },
+    '-',
+    { label: 'Move to…', run: () => transferSelected('move') },
+    { label: 'Copy to…', run: () => transferSelected('copy') },
+    '-',
     { label: 'Delete', key: 'Del', run: () => actOn('trash') });
   if (one) {
     items.push('-', { label: 'Print…', key: 'Ctrl+P', run: () => printCurrent() });

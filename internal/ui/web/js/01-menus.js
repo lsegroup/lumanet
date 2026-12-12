@@ -49,6 +49,8 @@ const menusLeft = [
       '-',
       { label: spamLabel(), disabled: !n, run: () => actOn('junk') },
       { label: 'Archive', disabled: !n, run: () => actOn('archive') },
+      { label: 'Move to…', disabled: !n, run: () => transferSelected('move') },
+      { label: 'Copy to…', disabled: !n, run: () => transferSelected('copy') },
       { label: 'Delete', key: 'Del', disabled: !n, run: () => actOn('trash') },
     ];
   } },

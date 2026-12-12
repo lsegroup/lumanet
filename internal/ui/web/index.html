@@ -44,6 +44,7 @@
                  placeholder="Search all mail   e.g. domain:example.com  from:alex  subject:&quot;contract&quot;">
         </div>
         <button id="btn-sync" class="tool-btn" title="Sync all accounts (F5)">Sync</button>
+        <button id="btn-empty" class="tool-btn danger" title="Delete everything in this folder for good" hidden>Empty Trash…</button>
       </div>
       <div id="mail-panes" class="panes" data-layout="classic">
         <aside id="folders" class="pane" aria-label="Folders"></aside>
@@ -340,6 +341,16 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-folderpick" aria-labelledby="fp-title" class="folderpick">
+    <form method="dialog" autocomplete="off">
+      <h2 id="fp-title"></h2>
+      <div class="muted small" id="fp-account"></div>
+      <input id="fp-filter" type="search" placeholder="Type to find a folder" aria-label="Find a folder" autocomplete="off" spellcheck="false">
+      <div id="fp-list" class="fp-list" role="listbox"></div>
+      <div class="dlg-actions"><button type="button" id="fp-cancel" class="tool-btn">Cancel</button></div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-recipients" aria-labelledby="rcpt-title" class="wide">
     <form method="dialog">
       <h2 id="rcpt-title">Recipients</h2>
@@ -384,6 +395,7 @@
   <script src="/js/02d-attachments.js"></script>
   <script src="/js/02e-reader.js"></script>
   <script src="/js/02g-invite.js"></script>
+  <script src="/js/02h-folder-actions.js"></script>
   <script src="/js/02f-reader-window.js"></script>
   <script src="/js/03-composer.js"></script>
   <script src="/js/03-editor.js"></script>

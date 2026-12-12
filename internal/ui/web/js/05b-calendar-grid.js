@@ -2,7 +2,7 @@
 'use strict';
 
 /* ---------- calendar: Day and Week views (hour grid) ---------- */
-const HOUR_PX = 48;
+const MIN_HOUR_PX = 48; // the smallest row height; with fewer hours shown the rows grow to fill the window
 
 // Events that overlap in time sit side by side: each gets a lane inside its cluster of overlapping events.
 function layoutLanes(items) {
@@ -39,14 +39,15 @@ function gridTitle(days) {
 
 function timeGrid(days, events) {
   const [r0, r1] = visibleRange(), office = officeHours();
-  const total = r1 - r0, heightPx = total / 60 * HOUR_PX, todayKey = ymd(calNow());
+  const total = r1 - r0, hours = total / 60, todayKey = ymd(calNow());
+  const pct = (minutes) => (minutes - r0) / total * 100 + '%';
   const cols = `56px repeat(${days.length}, minmax(0, 1fr))`;
 
   const head = h('div', { class: 'tg-head', style: { 'grid-template-columns': cols } }, h('div', { class: 'tg-corner' }));
   const alldayRow = h('div', { class: 'tg-allday', style: { 'grid-template-columns': cols } }, h('div', { class: 'tg-corner small', text: 'all day' }));
-  const body = h('div', { class: 'tg-body', style: { 'grid-template-columns': cols, height: heightPx + 'px' } });
+  const body = h('div', { class: 'tg-body', style: { 'grid-template-columns': cols, height: `calc(var(--hpx) * ${hours})` } });
   const gutter = h('div', { class: 'tg-gutter' });
-  for (let m = Math.ceil(r0 / 60) * 60; m < r1; m += 60) gutter.append(h('div', { class: 'tg-hour', style: { top: (m - r0) / 60 * HOUR_PX + 'px' }, text: clockText(m) }));
+  for (let m = Math.ceil(r0 / 60) * 60; m < r1; m += 60) gutter.append(h('div', { class: 'tg-hour', style: { top: pct(m) }, text: clockText(m) }));
   body.append(gutter);
 
   for (const d of days) {
@@ -70,32 +71,47 @@ function timeGrid(days, events) {
     alldayRow.append(allday);
 
     const col = h('div', { class: 'tg-col' + (isToday ? ' today' : ''), 'data-day': k, title: 'Double-click to add an event',
-      on: { dblclick: (e) => { const y = e.clientY - col.getBoundingClientRect().top; openEvent(null, d, Math.round((r0 + y / HOUR_PX * 60) / 30) * 30); } } });
-    if (!working) col.append(h('div', { class: 'tg-off', style: { top: '0', height: heightPx + 'px' } }));
+      on: { dblclick: (e) => { const box = col.getBoundingClientRect(); openEvent(null, d, Math.round((r0 + (e.clientY - box.top) / box.height * total) / 30) * 30); } } });
+    const shade = (from, to) => col.append(h('div', { class: 'tg-off', style: { top: pct(from), height: (to - from) / total * 100 + '%' } }));
+    if (!working) shade(r0, r1);
     else {
-      if (office.start > r0) col.append(h('div', { class: 'tg-off', style: { top: '0', height: Math.min(office.start - r0, total) / 60 * HOUR_PX + 'px' } }));
-      if (office.end < r1) col.append(h('div', { class: 'tg-off', style: { top: Math.max(office.end - r0, 0) / 60 * HOUR_PX + 'px', height: (r1 - Math.max(office.end, r0)) / 60 * HOUR_PX + 'px' } }));
+      if (office.start > r0) shade(r0, Math.min(office.start, r1));
+      if (office.end < r1) shade(Math.max(office.end, r0), r1);
     }
     for (const it of layoutLanes(timed)) {
       const ev = it.ev, width = 100 / it.lanes;
       col.append(h('button', {
         class: 'tg-ev', type: 'button', title: eventTitle(ev),
-        style: { top: (it.s - r0) / 60 * HOUR_PX + 'px', height: Math.max(18, (it.e - it.s) / 60 * HOUR_PX - 2) + 'px', left: it.lane * width + '%', width: `calc(${width}% - 3px)`, ...(ev.color ? { '--ev': ev.color } : {}) },
+        style: { top: pct(it.s), height: `calc(${(it.e - it.s) / total * 100}% - 2px)`, 'min-height': '18px', left: it.lane * width + '%', width: `calc(${width}% - 3px)`, ...(ev.color ? { '--ev': ev.color } : {}) },
         on: { click: (e) => { e.stopPropagation(); openEvent(ev); }, dblclick: (e) => e.stopPropagation() },
       }, h('span', { class: 't', text: fmtTime(ev.s) }), h('span', { text: ev.summary }), ev.location && it.e - it.s >= 45 ? h('span', { class: 'loc', text: ev.location }) : null));
     }
     if (isToday) {
       const now = calNow(), nm = now.getHours() * 60 + now.getMinutes();
-      if (nm >= r0 && nm <= r1) col.append(h('div', { class: 'tg-now', style: { top: (nm - r0) / 60 * HOUR_PX + 'px' } }));
+      if (nm >= r0 && nm <= r1) col.append(h('div', { class: 'tg-now', style: { top: pct(nm) } }));
     }
     if (outside) head.lastChild.append(h('span', { class: 'tg-outside', title: `${outside} event${outside === 1 ? '' : 's'} outside the hours shown. Choose 24 hours to see them.`, text: `+${outside}` }));
     body.append(col);
   }
-  const scroll = h('div', { class: 'tg-scroll' }, h('div', { class: 'tg-sticky' }, head, alldayRow), body);
+  const sticky = h('div', { class: 'tg-sticky' }, head, alldayRow);
+  const scroll = h('div', { class: 'tg-scroll', style: { '--hpx': MIN_HOUR_PX + 'px' } }, sticky, body);
+  // The rows are as tall as the window allows: fewer hours shown means taller rows, never smaller than MIN_HOUR_PX.
+  const fit = () => {
+    const free = scroll.clientHeight - sticky.offsetHeight;
+    const px = Math.max(MIN_HOUR_PX, Math.floor((free - 3) / hours)); // 3 px of slack so rounding never causes a scrollbar
+    if (free > 0 && String(px) !== scroll.dataset.px) { scroll.dataset.px = String(px); scroll.style.setProperty('--hpx', px + 'px'); }
+  };
+  scroll._fit = fit;
+  new ResizeObserver(fit).observe(sticky); // the header grows with all-day events
   // Show the working day first when everything is shown, or the current time of day.
   requestAnimationFrame(() => {
+    fit();
+    const hpx = parseFloat(scroll.style.getPropertyValue('--hpx')) || MIN_HOUR_PX;
     const focus = days.some((d) => ymd(d) === todayKey) ? Math.max(r0, calNow().getHours() * 60 - 60) : Math.max(r0, office.start - 30);
-    scroll.scrollTop = Math.max(0, (focus - r0) / 60 * HOUR_PX);
+    scroll.scrollTop = Math.max(0, (focus - r0) / 60 * hpx);
   });
   return scroll;
 }
+
+// The window (or the hours choice) changed size: fit the rows again.
+new ResizeObserver(() => { const g = $('#cal-body .tg-scroll'); if (g && g._fit) g._fit(); }).observe($('#cal-body'));

@@ -438,7 +438,7 @@ body.reader-window #topbar, body.reader-window #views, body.reader-window #statu
 .tg-gutter { position: relative; }
 .tg-hour { position: absolute; right: 6px; transform: translateY(-50%); font-size: 11px; color: var(--lm-text-muted); background: var(--lm-background); padding: 0 2px; }
 .tg-col { position: relative; border-left: 1px solid var(--lm-border);
-  background-image: repeating-linear-gradient(to bottom, var(--lm-border) 0, var(--lm-border) 1px, transparent 1px, transparent 48px); }
+  background-image: linear-gradient(to bottom, var(--lm-border) 1px, transparent 1px); background-size: 100% var(--hpx); }
 .tg-col.today { background-color: color-mix(in srgb, var(--lm-accent) 5%, transparent); }
 .tg-off { position: absolute; left: 0; right: 0; background: color-mix(in srgb, var(--lm-text) 7%, transparent); pointer-events: none; }
 .tg-ev { position: absolute; display: flex; flex-direction: column; gap: 1px; overflow: hidden; text-align: left; padding: 2px 5px; font-size: 12px; line-height: 1.25;
@@ -450,3 +450,11 @@ body.reader-window #topbar, body.reader-window #views, body.reader-window #statu
 .tg-now::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--lm-danger); }
 .wd-row { display: flex; gap: 12px; flex-wrap: wrap; }
 .wd { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+/* ---------- folder picker (Move to / Copy to) ---------- */
+dialog.folderpick { width: min(460px, 92vw); }
+#fp-filter { width: 100%; margin: 8px 0; padding: 6px 9px; border: 1px solid var(--lm-border); border-radius: 6px; background: var(--lm-background); color: inherit; }
+.fp-list { max-height: 50vh; overflow: auto; border: 1px solid var(--lm-border); border-radius: 6px; padding: 3px; }
+.fp-item { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 5px 9px; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.fp-item:hover, .fp-item.active { background: var(--lm-selection); color: var(--lm-selection-text); }
+.tool-btn.danger { color: var(--lm-danger); }

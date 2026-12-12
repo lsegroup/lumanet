@@ -30,10 +30,10 @@ function selectFolder(sel) {
 
 function sameSel(a, b) { return a.kind === b.kind && a.account === b.account && a.folder === b.folder; }
 
-function treeRow({ label, unread, depth, selected, twisty, onClick, onTwisty, cls }) {
+function treeRow({ label, unread, depth, selected, twisty, onClick, onTwisty, onContext, cls }) {
   return h('div', {
     class: `tree-row ${cls || ''} ${selected ? 'selected' : ''} ${unread ? 'has-unread' : ''}`,
-    style: { 'padding-left': 6 + depth * 14 + 'px' }, role: 'treeitem', on: { click: onClick },
+    style: { 'padding-left': 6 + depth * 14 + 'px' }, role: 'treeitem', on: onContext ? { click: onClick, contextmenu: onContext } : { click: onClick },
   },
     h('span', { class: 'twisty', text: twisty || '', on: { click: (e) => { if (onTwisty) { e.stopPropagation(); onTwisty(); } } } }),
     h('span', { class: 'name', text: label, title: label }),
@@ -72,6 +72,7 @@ function renderFolders() {
             ? selectFolder({ kind: 'folder', account: acc.name, folder: child.folder.name })
             : (collapsed ? state.expanded.add('+' + k) : state.expanded.delete('+' + k), renderFolders()),
           onTwisty: () => { collapsed ? state.expanded.add('+' + k) : state.expanded.delete('+' + k); renderFolders(); },
+          onContext: child.folder ? (e) => folderMenu(child.folder, e) : null,
         }));
         if (kids && !collapsed) walk(child, depth + 1, path + child.name + '/');
       }
@@ -79,6 +80,7 @@ function renderFolders() {
     walk(node, 1, '');
   }
   box.replaceChildren(tree);
+  updateEmptyButton();
 }
 
 const folderOrder = ['inbox', 'drafts', 'sent', 'archive', 'spam', 'junk', 'trash'];
@@ -292,6 +294,7 @@ async function loadMessages(append) {
   if (append && m.loadingMore) return;
   m.loadingMore = append;
   const gen = ++m.gen;
+  if (!append) { m.loading = true; if (!m.items.length) renderList(); }
   try {
     const r = await api.get('/api/messages?' + mailParams(append ? m.items.length : 0));
     if (gen !== m.gen) return;
@@ -306,6 +309,7 @@ async function loadMessages(append) {
     setStatus(e.message, true);
   }
   m.loadingMore = false;
+  m.loading = false;
   renderList();
   updateStatusRight();
   maybeLoadMore();
@@ -338,6 +342,7 @@ function cellText(it, id) {
 
 function renderList() {
   const box = $('#message-list'), m = state.mail, keep = box.scrollTop;
+  if (m.items.length === 0 && m.loading) { box.replaceChildren(h('div', { class: 'empty' }, h('div', { text: 'Loading…' }))); return; }
   if (m.items.length === 0) {
     const hasMail = state.folders.length > 0;
     box.replaceChildren(h('div', { class: 'empty' },
@@ -480,6 +485,8 @@ const DONE_TEXT = {
   trash: (n) => `Moved ${n} message${n === 1 ? '' : 's'} to the Trash.`,
   archive: (n) => `Archived ${n} message${n === 1 ? '' : 's'}.`,
   junk: (n) => `Moved ${n} message${n === 1 ? '' : 's'} between the Junk folder and the Inbox.`,
+  move: (n, dest) => `Moved ${n} message${n === 1 ? '' : 's'} to “${dest}”. ${n === 1 ? 'It shows' : 'They show'} up there after the next sync.`,
+  copy: (n, dest) => `Copied ${n} message${n === 1 ? '' : 's'} to “${dest}”. The copy shows up there after the next sync.`,
   read: (n) => `Marked ${n} as read.`, unread: (n) => `Marked ${n} as unread.`,
   star: (n) => `Starred ${n}.`, unstar: (n) => `Removed the star from ${n}.`,
 };
@@ -497,12 +504,12 @@ function removeFromList(ids) {
 }
 
 // action: trash, archive, junk (spam, or back to the inbox), read, unread, star, unstar
-async function actOn(action, confirmPurge) {
+async function actOn(action, confirmPurge, dest) {
   const ids = [...state.mail.sel];
   if (!ids.length) return;
-  const moves = ['trash', 'archive', 'junk'].includes(action);
+  const moves = ['trash', 'archive', 'junk', 'move'].includes(action);
   try {
-    const r = await api.post('/api/messages/bulk', { ids, action, confirmPurge: !!confirmPurge });
+    const r = await api.post('/api/messages/bulk', { ids, action, confirmPurge: !!confirmPurge, dest });
     const ok = ids.filter((id) => !r.failed.some((f) => f.id === id));
     announce({ type: 'changed', action, ids: ok });
     if (moves) { if (readerOpen()) closeReader(); removeFromList(ok); }
@@ -523,7 +530,7 @@ async function actOn(action, confirmPurge) {
     (r.accounts || []).forEach(scheduleFlagSync);
     refreshState();
     if (r.failed.length) setStatus(`${r.failed.length} of ${ids.length} could not be changed: ${r.failed[0].error}`, true);
-    else setStatus(DONE_TEXT[action](ok.length));
+    else setStatus(DONE_TEXT[action](ok.length, dest));
   } catch (e) {
     if (e.data && e.data.needsConfirm) {
       const n = e.data.purge || 1;

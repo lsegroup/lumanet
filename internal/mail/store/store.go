@@ -593,6 +593,7 @@ var (
 	ErrNoSpecialFolder = errors.New("no such folder on the server")
 	ErrNeedConfirm     = errors.New("this message is already in the Trash; deleting it again removes it permanently")
 	ErrAlreadyThere    = errors.New("the message is already in that folder")
+	ErrNoSuchFolder    = errors.New("that folder does not exist in this account")
 )
 
 var specialAttr = map[string]string{"trash": `\Trash`, "archive": `\Archive`, "junk": `\Junk`, "sent": `\Sent`}
@@ -696,6 +697,61 @@ func (s *Store) QueueMove(id int64, kind string, confirmPurge bool) (action, des
 	return action, dest, tx.Commit()
 }
 
+// QueueTransfer moves (kind "move") or copies (kind "copy") a message to another folder of the same account. A moved
+// message disappears from its folder at once; a copy stays. The server is told at the next sync, and the copy shows up
+// in the target folder after it.
+func (s *Store) QueueTransfer(id int64, kind, dest string) error {
+	if kind != "move" && kind != "copy" {
+		return fmt.Errorf("unknown action %q", kind)
+	}
+	var account, folder string
+	var uid uint32
+	if err := s.db.QueryRow(`SELECT account, folder, uid FROM messages WHERE id = ? AND hidden = 0`, id).Scan(&account, &folder, &uid); err != nil {
+		return err
+	}
+	var one int
+	if err := s.db.QueryRow(`SELECT 1 FROM folders WHERE account = ? AND name = ?`, account, dest).Scan(&one); err != nil {
+		return ErrNoSuchFolder
+	}
+	if dest == folder {
+		return ErrAlreadyThere
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO move_queue (account, folder, uid, kind, dest) VALUES (?, ?, ?, ?, ?)`, account, folder, uid, kind, dest); err != nil {
+		return err
+	}
+	if kind == "move" {
+		if _, err := tx.Exec(`UPDATE messages SET hidden = 1 WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// EmptyFolder queues the permanent removal of every message in a folder and hides them at once. It returns how many.
+// The caller decides which folders may be emptied (Trash and Junk).
+func (s *Store) EmptyFolder(account, folder string) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO move_queue (account, folder, uid, kind, dest)
+		SELECT account, folder, uid, 'purge', '' FROM messages WHERE account = ? AND folder = ? AND hidden = 0`, account, folder)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if _, err := tx.Exec(`UPDATE messages SET hidden = 1 WHERE account = ? AND folder = ? AND hidden = 0`, account, folder); err != nil {
+		return 0, err
+	}
+	return int(n), tx.Commit()
+}
+
 type MoveOp struct {
 	ID   int64
 	UID  uint32
@@ -738,7 +794,7 @@ func (s *Store) ClearMoveOps(account, folder string) error {
 // was rebuilt from the mbox files.
 func (s *Store) ReapplyHidden(account string) error {
 	_, err := s.db.Exec(`UPDATE messages SET hidden = 1 WHERE account = ? AND EXISTS (
-		SELECT 1 FROM move_queue q WHERE q.account = messages.account AND q.folder = messages.folder AND q.uid = messages.uid)`, account)
+		SELECT 1 FROM move_queue q WHERE q.account = messages.account AND q.folder = messages.folder AND q.uid = messages.uid AND q.kind <> 'copy')`, account)
 	return err
 }
 

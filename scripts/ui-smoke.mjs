@@ -103,6 +103,9 @@ const check = (name, ok, detail = '') => {
 
 await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+// Current headless Chromium keeps a real window.print() pending and then refuses Page.printToPDF ("already being printed").
+// The page's print layout is captured with printToPDF instead, so print() is a no-op on every page load.
+await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.print = () => {};' });
 await send('Page.navigate', { url: LINK });
 await sleep(2500);
 
@@ -216,6 +219,57 @@ check('right click on a message offers reply, forward, redirect, spam, archive, 
 await key('Escape', 'Escape', 27);
 await sleep(200);
 check('Escape closes the menu', !(await ev("!!document.querySelector('.menu.popup')")));
+
+// ---- Move to / Copy to, folder menu, Empty Trash ----
+const rowsBeforeCopy = await ev("document.querySelectorAll('#message-list .row').length");
+await ev("document.querySelector('#message-list .row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 320, clientY: 260 }))");
+await sleep(400);
+const mv = await menuItems();
+check('the message menu offers Move to… and Copy to…', mv.includes('Move to…') && mv.includes('Copy to…'), JSON.stringify(mv));
+await clickMenu('/^Copy to/');
+await sleep(400);
+const fpl = await ev("({ open: document.querySelector('#dlg-folderpick').open, title: document.querySelector('#fp-title').textContent, items: [...document.querySelectorAll('#fp-list .fp-item')].map((b) => b.dataset.folder), focus: document.activeElement.id })");
+check('Copy to… opens a folder picker for the message’s account, without the folder it is already in', fpl.open && /^Copy/.test(fpl.title) && fpl.items.length >= 4 && fpl.items.includes('Sent') && !fpl.items.includes('INBOX') && fpl.focus === 'fp-filter', JSON.stringify(fpl));
+await ev("(() => { const f = document.querySelector('#fp-filter'); f.value = 'arch'; f.dispatchEvent(new Event('input')); })()");
+await sleep(200);
+const fpf = await ev("[...document.querySelectorAll('#fp-list .fp-item')].map((b) => b.dataset.folder)");
+check('typing narrows the folder list', fpf.length >= 1 && fpf.length < fpl.items.length && fpf.every((n) => /arch/i.test(n)), JSON.stringify(fpf));
+await ev("window.__realPost2 = api.post; window.__bulk = []; api.post = async function (path, body) { if (path === '/api/messages/bulk') { window.__bulk.push(body); return { done: body.ids.length, failed: [], accounts: [] }; } return window.__realPost2.call(api, path, body); }");
+await key('Enter', 'Enter', 13);
+await sleep(500);
+const bulk = await ev('window.__bulk.slice()');
+check('Enter picks the first match and sends copy with that folder', bulk.length === 1 && bulk[0].action === 'copy' && bulk[0].dest === fpf[0] && bulk[0].ids.length === 1 && !(await ev("document.querySelector('#dlg-folderpick').open")), JSON.stringify(bulk));
+check('a copy leaves the message in the list', (await ev("document.querySelectorAll('#message-list .row').length")) === rowsBeforeCopy && rowsBeforeCopy > 0, String(rowsBeforeCopy));
+await ev('api.post = window.__realPost2');
+await ev('clearSearch()');
+await sleep(500);
+await ev("selectFolder({ kind: 'folder', account: 'store', folder: 'INBOX' })");
+await sleep(500);
+check('the Empty button is hidden in an ordinary folder, and so is the folder menu', await ev("document.querySelector('#btn-empty').hidden") && await (async () => { await ev("[...document.querySelectorAll('#folders .tree-row')].find((r) => r.querySelector('.name')?.textContent === 'INBOX').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 200 }))"); await sleep(200); return !(await ev("!!document.querySelector('.menu.popup')")); })());
+await ev("selectFolder({ kind: 'folder', account: 'store', folder: 'Trash' })");
+await sleep(600);
+const eb = await ev("({ hidden: document.querySelector('#btn-empty').hidden, text: document.querySelector('#btn-empty').textContent, rows: document.querySelectorAll('#message-list .row').length })");
+check('in the Trash a button Empty Trash… appears in the toolbar', !eb.hidden && eb.text === 'Empty Trash…' && eb.rows === 1, JSON.stringify(eb));
+await ev("[...document.querySelectorAll('#folders .tree-row')].find((r) => r.querySelector('.name')?.textContent === 'Trash' && r.classList.contains('selected')).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 200 }))");
+await sleep(250);
+const folderMenuItems = await menuItems();
+check('right click on the Trash folder offers Empty Trash…, really visible', folderMenuItems[0] === 'Empty Trash…' && await vis('.menu.popup .menu-item'), JSON.stringify(folderMenuItems));
+await key('Escape', 'Escape', 27);
+await sleep(200);
+await ev("document.querySelector('#btn-empty').click()");
+await sleep(300);
+const cf = await ev("({ open: document.querySelector('#dlg-confirm').open, title: document.querySelector('#confirm-title').textContent, text: document.querySelector('#confirm-text').textContent, ok: document.querySelector('#confirm-ok').textContent })");
+check('Empty asks first, says it is permanent and how many messages', cf.open && /Empty the Trash/.test(cf.title) && /1 message/.test(cf.text) && /permanently/.test(cf.text) && cf.ok === 'Empty Trash', JSON.stringify(cf));
+await ev("document.querySelector('#dlg-confirm button[value=cancel]').click()");
+await sleep(300);
+check('Cancel leaves the Trash alone', (await ev("document.querySelectorAll('#message-list .row').length")) === 1);
+await ev("selectFolder({ kind: 'all' })");
+await sleep(600);
+// back to the state the next steps expect: the newsletter found by search is open
+await ev("(() => { const q = document.querySelector('#mail-search'); q.value = 'Weekly'; q.dispatchEvent(new Event('input')); })()");
+await sleep(900);
+await ev("document.querySelector('#message-list .row').click()");
+await sleep(900);
 await ev("document.querySelector('#btn-more').click()");
 await sleep(300);
 check('the More button opens the same actions with a left click', await ev("[...document.querySelectorAll('.menu.popup .menu-item')].some((i) => /Redirect/.test(i.textContent))"));
@@ -344,7 +398,12 @@ await sleep(700);
 
 // ---- printing: a real PDF from the browser engine ----
 const pdfText = async (name) => {
-  const r = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
+  let r = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
+  for (let i = 0; i < 6 && !r.result && /already being printed/.test(JSON.stringify(r.error || {})); i++) {
+    await sleep(700);
+    r = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
+  }
+  if (!r.result) throw new Error('printToPDF failed for ' + name + ': ' + JSON.stringify(r.error || r).slice(0, 300));
   const f = join(SHOTS, name + '.pdf');
   writeFileSync(f, Buffer.from(r.result.data, 'base64'));
   const text = execFileSync('pdftotext', ['-layout', f, '-']).toString();
@@ -539,7 +598,7 @@ check('Mark unread makes the row bold again', await ev("document.querySelector('
 await ev("[...document.querySelectorAll('#menubar .menu-btn')].find((b) => b.textContent === 'Message').click()");
 await sleep(150);
 const msgMenu = await ev("[...document.querySelectorAll('.menu .menu-item')].map((i) => i.querySelector('span:nth-child(2)').textContent + (i.disabled ? ' (disabled)' : ''))");
-check('Message menu offers New, Reply, Reply all, Forward, read, star, Spam, Archive and Delete', /^New message\|Reply\|Reply all\|Forward\|Mark as (read|unread)\|(Add|Remove) star\|(Not spam|Spam)\|Archive\|Delete$/.test(msgMenu.join('|')), msgMenu.join('|'));
+check('Message menu offers New, Reply, Reply all, Forward, read, star, Spam, Archive, Move to, Copy to and Delete', /^New message\|Reply\|Reply all\|Forward\|Mark as (read|unread)\|(Add|Remove) star\|(Not spam|Spam)\|Archive\|Move to…\|Copy to…\|Delete$/.test(msgMenu.join('|')), msgMenu.join('|'));
 await key('Escape', 'Escape', 27);
 
 // ---- delete and archive (on messages the later checks do not need) ----
@@ -840,11 +899,15 @@ check('24 hours is a full day: 24 rows high', wk.bodyH === 24 * 48, JSON.stringi
 await shot('6c-week');
 await ev("document.querySelector('#cal-hours').value = 'office'; document.querySelector('#cal-hours').dispatchEvent(new Event('change'))");
 await sleep(700);
+const gridInfo = () => ev(`(() => { const sc = document.querySelector('.tg-scroll'), hpx = parseFloat(sc.style.getPropertyValue('--hpx')), h = document.querySelector('.tg-body').getBoundingClientRect().height; return { rows: Math.round(h / hpx), hpx, bodyH: Math.round(h), fits: sc.scrollHeight <= sc.clientHeight, scrollH: sc.scrollHeight, viewH: sc.clientHeight }; })()`);
 const bh = await ev("({ h: Math.round(document.querySelector('.tg-body').getBoundingClientRect().height), opts: [...document.querySelectorAll('#cal-hours option')].map((o) => o.textContent) })");
-check('Business hours shows only the office day (09:00 to 17:00 = 8 rows)', bh.h === 8 * 48 && bh.opts.length === 3 && /Business hours/.test(bh.opts[2]), JSON.stringify(bh));
+const bg = await gridInfo();
+check('Business hours shows only the office day (09:00 to 17:00 = 8 rows) and offers the three choices', bg.rows === 8 && bh.opts.length === 3 && /Business hours/.test(bh.opts[2]), JSON.stringify({ bg, opts: bh.opts }));
+check('with fewer hours the rows grow to fill the window: taller than 48 px and no scrolling needed', bg.hpx > 48 && bg.fits, JSON.stringify(bg));
 await ev("document.querySelector('#cal-hours').value = '12'; document.querySelector('#cal-hours').dispatchEvent(new Event('change'))");
 await sleep(700);
-check('12 hours is a daytime window of 12 rows', (await ev("Math.round(document.querySelector('.tg-body').getBoundingClientRect().height)")) === 12 * 48);
+const g12 = await gridInfo();
+check('12 hours is a daytime window of 12 rows, also filling the window', g12.rows === 12 && g12.hpx >= 48 && (g12.fits || g12.hpx === 48), JSON.stringify(g12));
 await ev("document.querySelector('#cal-mode-day').click()");
 await sleep(700);
 const dy = await ev(`(() => ({ cols: document.querySelectorAll('.tg-col').length, title: document.querySelector('#cal-title').textContent, today: !!document.querySelector('.tg-col.today') }))()`);
@@ -874,7 +937,7 @@ await ev("document.querySelector('#dlg-settings').close()");
 await sleep(500);
 await ev("document.querySelector('#cal-mode-day').click(); document.querySelector('#cal-hours').value = 'office'; document.querySelector('#cal-hours').dispatchEvent(new Event('change'))");
 await sleep(700);
-check('Business hours follow the profile (08:00 to 18:00 = 10 rows)', (await ev("Math.round(document.querySelector('.tg-body').getBoundingClientRect().height)")) === 10 * 48 && /8:00|08:00/.test(await ev("document.querySelector('#cal-hours option[value=office]').textContent")));
+check('Business hours follow the profile (08:00 to 18:00 = 10 rows)', (await gridInfo()).rows === 10 && /8:00|08:00/.test(await ev("document.querySelector('#cal-hours option[value=office]').textContent")));
 await ev("store.set('calHours', '24'); document.querySelector('#cal-mode-week').click()");
 await sleep(800);
 const shade = await ev(`(() => { const cols = [...document.querySelectorAll('.tg-col')]; return cols.map((c) => c.querySelectorAll('.tg-off').length).join(''); })()`);

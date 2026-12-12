@@ -776,3 +776,71 @@ func TestHeartbeatQuitsTheServerWhenNoWindowIsLeft(t *testing.T) {
 		t.Fatal("a server whose window sent no heartbeat for an hour must quit")
 	}
 }
+
+type msgListT struct {
+	Messages []struct{ ID int64 }
+}
+
+func TestMoveCopyAndEmptyFolder(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	var inbox, trash msgListT
+	h.get("/api/messages?account=store&folder=INBOX&limit=50", &inbox)
+	h.get("/api/messages?account=store&folder=Trash&limit=50", &trash)
+	if len(inbox.Messages) < 3 || len(trash.Messages) != 1 {
+		t.Fatalf("demo data changed: %d inbox, %d trash", len(inbox.Messages), len(trash.Messages))
+	}
+	first := inbox.Messages[0].ID
+	var res struct {
+		Done   int
+		Failed []struct{ ID int64 }
+	}
+	bulk := func(body string) int {
+		res.Done, res.Failed = 0, nil
+		return h.postJSON("/api/messages/bulk", body, &res)
+	}
+
+	if code := bulk(fmt.Sprintf(`{"ids":[%d],"action":"copy","dest":"Sent"}`, first)); code != 200 || res.Done != 1 {
+		t.Fatalf("copy: %d %+v", code, res)
+	}
+	var again msgListT
+	h.get("/api/messages?account=store&folder=INBOX&limit=50", &again)
+	if len(again.Messages) != len(inbox.Messages) {
+		t.Errorf("a copied message stays in its folder: %d -> %d", len(inbox.Messages), len(again.Messages))
+	}
+	if code := bulk(fmt.Sprintf(`{"ids":[%d],"action":"move","dest":"INBOX"}`, first)); code != 200 || res.Done != 0 || len(res.Failed) != 1 {
+		t.Errorf("moving into the folder it is in must fail for that message: %d %+v", code, res)
+	}
+	if code := bulk(fmt.Sprintf(`{"ids":[%d],"action":"move","dest":"No such folder"}`, first)); code != 200 || res.Done != 0 || len(res.Failed) != 1 {
+		t.Errorf("unknown folder: %d %+v", code, res)
+	}
+	if code := bulk(fmt.Sprintf(`{"ids":[%d],"action":"move"}`, first)); code != 400 {
+		t.Errorf("move without a folder: %d", code)
+	}
+	if code := bulk(fmt.Sprintf(`{"ids":[%d],"action":"move","dest":"Sent"}`, first)); code != 200 || res.Done != 1 {
+		t.Fatalf("move: %d %+v", code, res)
+	}
+	h.get("/api/messages?account=store&folder=INBOX&limit=50", &again)
+	if len(again.Messages) != len(inbox.Messages)-1 {
+		t.Errorf("a moved message leaves its folder at once: %d -> %d", len(inbox.Messages), len(again.Messages))
+	}
+
+	var out struct{ Purged int }
+	if code := h.postJSON("/api/folders/empty", `{"account":"store","folder":"INBOX","confirm":true}`, nil); code != 409 {
+		t.Errorf("only Trash and Junk can be emptied: %d", code)
+	}
+	if code := h.postJSON("/api/folders/empty", `{"account":"store","folder":"Trash"}`, nil); code != 400 {
+		t.Errorf("emptying needs confirm: %d", code)
+	}
+	if code := h.postJSON("/api/folders/empty", `{"account":"store","folder":"Trash","confirm":true}`, &out); code != 200 || out.Purged != 1 {
+		t.Fatalf("empty Trash: %d %+v", code, out)
+	}
+	var gone msgListT
+	h.get("/api/messages?account=store&folder=Trash&limit=50", &gone)
+	if len(gone.Messages) != 0 {
+		t.Errorf("the emptied Trash must list nothing, has %d", len(gone.Messages))
+	}
+	if code := h.postJSON("/api/folders/empty", `{"account":"store","folder":"Trash","confirm":true}`, &out); code != 200 || out.Purged != 0 {
+		t.Errorf("emptying an empty Trash: %d %+v", code, out)
+	}
+}

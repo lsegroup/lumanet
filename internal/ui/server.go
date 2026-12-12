@@ -183,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/messages/{id}/redirect", s.handleRedirect)
 	mux.HandleFunc("POST /api/messages/{id}/invite", s.handleInvite)
 	mux.HandleFunc("POST /api/messages/bulk", s.handleBulk)
+	mux.HandleFunc("POST /api/folders/empty", s.handleEmptyFolder)
 	mux.HandleFunc("POST /api/prefs", s.handlePref)
 	mux.HandleFunc("POST /api/messages/{id}/flags", s.handleFlags)
 	mux.HandleFunc("POST /api/messages/{id}/move", s.handleMove)

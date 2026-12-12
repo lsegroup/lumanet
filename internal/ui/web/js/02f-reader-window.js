@@ -57,7 +57,8 @@ function applyRemoteFlags(d) {
 async function onChannel(d) {
   switch (d && d.type) {
     case 'changed':
-      if (['trash', 'archive', 'junk'].includes(d.action)) applyRemoteMove(d.ids);
+      if (d.action === 'purge') { refreshState(); loadMessages(false); }
+      else if (['trash', 'archive', 'junk', 'move'].includes(d.action)) applyRemoteMove(d.ids);
       else { refreshState(); for (const id of d.ids) { const it = state.mail.items.find((x) => x.id === id); if (it) applyRemoteFlags({ id, unread: d.action === 'unread' ? true : d.action === 'read' ? false : it.unread, flagged: d.action === 'star' ? true : d.action === 'unstar' ? false : it.flagged }); } }
       break;
     case 'flags': applyRemoteFlags(d); break;

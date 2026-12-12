@@ -285,7 +285,22 @@ func pushMoves(c *imapclient.Client, caps imap.CapSet, account, folder string, o
 		}
 		return c.UIDExpunge(set).Close()
 	}
-	for k, list := range groups {
+	// copies first: a message that is copied and then deleted before the next sync must still be there to copy
+	keys := make([]key, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	slices.SortStableFunc(keys, func(a, b key) int {
+		if (a.kind == "copy") != (b.kind == "copy") {
+			if a.kind == "copy" {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	for _, k := range keys {
+		list := groups[k]
 		var set imap.UIDSet
 		var ids []int64
 		var uids []uint32
@@ -296,6 +311,8 @@ func pushMoves(c *imapclient.Client, caps imap.CapSet, account, folder string, o
 		}
 		var err error
 		switch {
+		case k.kind == "copy":
+			_, err = c.Copy(set, k.dest).Wait()
 		case k.kind == "purge":
 			err = expunge(set)
 		case hasMove:
@@ -310,6 +327,9 @@ func pushMoves(c *imapclient.Client, caps imap.CapSet, account, folder string, o
 		}
 		if err := st.DeleteMoveOps(ids); err != nil {
 			return err
+		}
+		if k.kind == "copy" {
+			continue // the original stays where it is
 		}
 		if err := st.DeleteUIDs(account, folder, uids); err != nil {
 			return err

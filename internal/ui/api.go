@@ -97,6 +97,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Total   int    `json:"total"`
 		Unread  int    `json:"unread"`
 		Special string `json:"special"`
+		Role    string `json:"role"` // "trash" or "junk" for the folders that can be emptied; found by flag or by name
 	}
 	st := struct {
 		Prefs     map[string]string   `json:"prefs"`
@@ -130,8 +131,19 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err.Error())
 		return
 	}
+	trashOf, junkOf := map[string]string{}, map[string]string{}
 	for _, f := range folders {
-		st.Folders = append(st.Folders, folder{f.Account, f.Name, f.Path, f.Total, f.Unread, f.Special})
+		if _, ok := trashOf[f.Account]; !ok {
+			trashOf[f.Account], junkOf[f.Account] = s.ws.Mail.SpecialFolder(f.Account, "trash"), s.ws.Mail.SpecialFolder(f.Account, "junk")
+		}
+		role := ""
+		switch f.Name {
+		case trashOf[f.Account]:
+			role = "trash"
+		case junkOf[f.Account]:
+			role = "junk"
+		}
+		st.Folders = append(st.Folders, folder{f.Account, f.Name, f.Path, f.Total, f.Unread, f.Special, role})
 	}
 	cols, _ := s.ws.Calendar.Collections("")
 	for _, c := range cols {
@@ -719,6 +731,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		IDs          []int64 `json:"ids"`
 		Action       string  `json:"action"`
 		ConfirmPurge bool    `json:"confirmPurge"`
+		Dest         string  `json:"dest"` // target folder for move and copy
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil || len(in.IDs) == 0 || len(in.IDs) > 2000 {
 		fail(w, 400, "bad request")
@@ -729,8 +742,13 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		flag string
 		on   bool
 	}{"read": {`\Seen`, true}, "unread": {`\Seen`, false}, "star": {`\Flagged`, true}, "unstar": {`\Flagged`, false}}
-	if !move[in.Action] && flag[in.Action].flag == "" {
+	transfer := in.Action == "move" || in.Action == "copy"
+	if !move[in.Action] && !transfer && flag[in.Action].flag == "" {
 		fail(w, 400, "unknown action")
+		return
+	}
+	if transfer && strings.TrimSpace(in.Dest) == "" {
+		fail(w, 400, "choose a folder")
 		return
 	}
 	seen := map[int64]bool{}
@@ -768,7 +786,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			failed = append(failed, failure{id, "no such message"})
 			continue
 		}
-		if move[in.Action] {
+		if transfer {
+			err = s.ws.Mail.QueueTransfer(id, in.Action, in.Dest)
+		} else if move[in.Action] {
 			_, _, err = s.ws.Mail.QueueMove(id, in.Action, in.ConfirmPurge)
 		} else {
 			_, err = s.ws.Mail.SetFlag(id, flag[in.Action].flag, flag[in.Action].on)
@@ -800,4 +820,29 @@ func nonNilSigs(l []config.Signature) []config.Signature {
 		return []config.Signature{}
 	}
 	return l
+}
+
+// handleEmptyFolder removes every message of the Trash or Junk folder for good (at the next sync, on the server).
+// No other folder can be emptied this way.
+func (s *Server) handleEmptyFolder(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Account string `json:"account"`
+		Folder  string `json:"folder"`
+		Confirm bool   `json:"confirm"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || in.Account == "" || in.Folder == "" || !in.Confirm {
+		fail(w, 400, "bad request")
+		return
+	}
+	trash, junk := s.ws.Mail.SpecialFolder(in.Account, "trash"), s.ws.Mail.SpecialFolder(in.Account, "junk")
+	if in.Folder != trash && in.Folder != junk {
+		fail(w, 409, "Only the Trash and Junk folders can be emptied.")
+		return
+	}
+	n, err := s.ws.Mail.EmptyFolder(in.Account, in.Folder)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"purged": n, "accounts": []string{in.Account}})
 }

@@ -6,7 +6,7 @@ package version
 // Version can be overridden at build time:
 //
 //	go build -ldflags "-X lse.group/lumanet/internal/version.Version=0.2.0"
-var Version = "0.1.0"
+var Version = "0.1.2"
 
 const (
 	Name      = "lumanet"

@@ -2,7 +2,7 @@
 
 Open-source enterprise workspace client for Linux, Windows and macOS: **email, calendar and address book** in one application, built on open standards. Written in Go, licensed under Apache-2.0.
 
-Status: early (0.1.0). Mail, calendar and address book sync, plain-file storage, cross-account search, sending mail, account setup, themes and a web interface work. Not yet tried against the company servers.
+Status: early (0.1.2). Mail, calendar and address book sync, plain-file storage, cross-account search, sending mail, account setup, themes and a web interface work. Installers for Windows (x64) and Linux (.deb) are on the [releases page](https://github.com/lsegroup/lumanet/releases); the Windows installer has not been tested by its authors on a real Windows machine yet.
 
 ## Native window
 
@@ -20,7 +20,7 @@ lumanet ui --demo      # fictional demo data in a temporary folder, nothing touc
 lumanet ui             # your own accounts
 ```
 
-This starts a local server on `127.0.0.1` and opens your browser. The link it prints works once; the server only answers on loopback, to your browser session. You can add accounts, write (with attachments), reply, forward, star, delete and archive mail in the interface (plain-text messages); changes are applied on screen at once and sent to the server at the next sync. The interface has a Thunderbird-style layout (folders, message list, reading pane), a menu bar, and three modules: Mail, Calendar and Address book. The search box searches all accounts at once and understands `domain:example.com`, `from:`, `to:`, `subject:"..."`, `folder:` and `account:`.
+This starts a local server on `127.0.0.1` and opens your browser. The link it prints works once; the server only answers on loopback, to your browser session. You can add accounts, write rich-text messages (fonts, colors, lists, tables, pictures, HTML signatures, attachments), reply and forward with the original quoted, redirect, star, mark spam, archive, delete, move and copy to any folder, and empty the Trash. Messages open in a window of their own (double click), remote images stay blocked until you show them or trust a sender or domain, and calendar invitations in mail can be accepted, answered tentatively or declined, with the event saved in the calendar you choose. The calendar has Day, Week, Month and Agenda views and follows the time zone and office hours of your profile. Changes are applied on screen at once and sent to the server at the next sync. The interface has a Thunderbird-style layout (folders, message list, reading pane), a menu bar, and three modules: Mail, Calendar and Address book. The search box searches all accounts at once and understands `domain:example.com`, `from:`, `to:`, `subject:"..."`, `folder:` and `account:`.
 
 ## Standards
 

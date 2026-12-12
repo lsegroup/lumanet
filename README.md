@@ -1,4 +1,4 @@
-# lumanet
+# Lumanet
 
 Open-source enterprise workspace client for Linux, Windows and macOS: **email, calendar and address book** in one application, built on open standards. Written in Go, licensed under Apache-2.0.
 
@@ -6,7 +6,7 @@ Status: early (0.1.2). Mail, calendar and address book sync, plain-file storage,
 
 ## Native window
 
-`lumanet ui` opens lumanet in its own window. On Linux you can build it with its own native
+`lumanet ui` opens Lumanet in its own window. On Linux you can build it with its own native
 window (GTK + WebKitGTK, no browser involved): `scripts/build-native-linux.sh`. That build links
 the system WebKitGTK (`libwebkit2gtk-4.1-0`); the script fetches the development files without
 root if they are missing. The plain `go build` is pure Go and opens the window with an installed
@@ -71,7 +71,7 @@ Browser smoke test of the interface (Node 22+ and Chromium): start `lumanet ui -
 
 ## Safety
 
-Servers that forward logins to LDAP lock accounts after repeated failures. lumanet makes at most one login attempt per account and run, then blocks the account until you run `lumanet account unblock NAME`.
+Servers that forward logins to LDAP lock accounts after repeated failures. Lumanet makes at most one login attempt per account and run, then blocks the account until you run `lumanet account unblock NAME`.
 
 ## License
 
